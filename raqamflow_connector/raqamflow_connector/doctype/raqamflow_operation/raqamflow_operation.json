@@ -1,0 +1,130 @@
+{
+ "actions": [],
+ "autoname": "prompt",
+ "creation": "2026-12-28 20:34:21.169457",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "scope_key",
+  "operation_id",
+  "integration_user",
+  "company",
+  "operation_type",
+  "column_break_1",
+  "result_doctype",
+  "result_name",
+  "committed_at",
+  "trace_section",
+  "payload_fingerprint",
+  "correlation_id"
+ ],
+ "fields": [
+  {
+   "fieldname": "scope_key",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Scope key",
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "operation_id",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Operation ID",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "integration_user",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Integration user",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "operation_type",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Operation type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "result_doctype",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Result DocType",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "result_name",
+   "fieldtype": "Dynamic Link",
+   "in_list_view": 1,
+   "label": "Result document",
+   "options": "result_doctype",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "committed_at",
+   "fieldtype": "Datetime",
+   "label": "Committed at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "trace_section",
+   "fieldtype": "Section Break",
+   "label": "Trace"
+  },
+  {
+   "fieldname": "payload_fingerprint",
+   "fieldtype": "Data",
+   "label": "Payload fingerprint",
+   "read_only": 1
+  },
+  {
+   "fieldname": "correlation_id",
+   "fieldtype": "Data",
+   "label": "Correlation ID",
+   "read_only": 1,
+   "search_index": 1
+  }
+ ],
+ "in_create": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-28 21:32:42.197282",
+ "modified_by": "Administrator",
+ "module": "Raqamflow Connector",
+ "name": "RaqamFlow Operation",
+ "naming_rule": "Set by user",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "operation_id"
+}

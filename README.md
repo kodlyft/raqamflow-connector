@@ -1,33 +1,54 @@
-### Raqamflow Connector
+## RaqamFlow Connector
 
-A connector of raqamflow and erpnext
+A small Frappe app you install on **your own ERPNext site** so RaqamFlow can work with it safely. It does not copy RaqamFlow onto your server. It adds:
 
-### Installation
+- a fixed, versioned API (`raqamflow_connector.api.v1.*`) with no SQL, no code execution and no generic "create any document" call;
+- idempotent writes: every RaqamFlow request carries an operation ID, so a retry never creates a second invoice, delivery note, payment or stock movement;
+- an event outbox, so RaqamFlow learns about submitted, cancelled and changed documents without polling everything;
+- per-company access switches you control, with every write switch **off** by default (read-only mode).
 
-You can install this app using the [bench](https://github.com/frappe/bench) CLI:
+Supported: Frappe 16 and ERPNext 16. Other major versions are reported as incompatible and every write is refused.
 
-```bash
-cd $PATH_TO_YOUR_BENCH
-bench get-app $URL_OF_THIS_REPO --branch develop
-bench install-app raqamflow_connector
-```
+### Install
 
-### Contributing
+1. On your bench: `bench get-app <repository URL of raqamflow_connector>` and then `bench --site <your site> install-app raqamflow_connector`.
+2. Create a dedicated user for RaqamFlow (for example `raqamflow@yourcompany.com`). It must **not** have the System Manager role and must not be Administrator.
+3. Open **RaqamFlow Connector Settings** in Desk:
+   - tick **Enabled**;
+   - add one **Integration access** row per company you want RaqamFlow to use: the integration user, the company, and only the write switches you want (Sales Orders, Delivery Notes, Sales Invoices, Payment Entries, returns, cancellations, purchasing, POS);
+   - save, then click **Apply recommended permissions** and choose the integration user. This creates and grants the role **RaqamFlow Integration** with exactly the rights the ticked switches need, and adds a Company user permission for each granted company. Nothing else in your setup changes.
+4. In RaqamFlow, connect your site with that user (sign in with ERPNext or an API key).
 
-This app uses `pre-commit` for code formatting and linting. Please [install pre-commit](https://pre-commit.com/#installation) and enable it for this repository:
+You should see the company in RaqamFlow's ERPNext connection page, and the connector version on its Sync tab once sync is set up.
 
-```bash
-cd apps/raqamflow_connector
-pre-commit install
-```
+### Approval workflows
 
-Pre-commit is configured to use the following tools for checking and formatting your code:
+If a document type has an active Workflow on your site (for example a Purchase Order approval process), the connector saves the document as a draft and never submits it for you. RaqamFlow shows it as waiting for approval, and the next step (such as a receipt against that order) waits until someone approves it in ERPNext.
 
-- ruff
-- eslint
-- prettier
-- pyupgrade
+### Pause, resume and remove
 
-### License
+- **Pause one company:** tick **Paused** on its access row. Writes are refused with `paused`; RaqamFlow keeps its queue and resumes when you untick it.
+- **Stop everything:** untick **Enabled**. Every call is refused and no events are recorded.
+- **Revoke access:** remove the access row, or disable the integration user, or delete its API key / OAuth token.
+- **Uninstall:** `bench --site <your site> uninstall-app raqamflow_connector`. This removes only the connector's own tables (operation receipts and the event outbox). Your invoices, orders, payments and stock entries stay exactly as they are. The role **RaqamFlow Integration** and its permissions remain; delete them in Role Permission Manager if you no longer need them.
 
-mit
+### Upgrade
+
+`bench update` or `bench --site <your site> migrate` after pulling a new version. RaqamFlow checks the connector version and contract on every capability check and stops sending writes if it is incompatible.
+
+### Troubleshooting
+
+| RaqamFlow shows | Meaning | What to do |
+| --- | --- | --- |
+| Connector is not installed | `raqamflow_connector` is missing on this site | Install it (step 1) |
+| Connector is switched off | Settings not enabled | Tick **Enabled** |
+| Company not granted | No access row for that user and company | Add the row |
+| Not allowed for the integration user | The write switch is off, or the role lacks the permission | Tick the switch, then **Apply recommended permissions** again |
+| Missing value | A mandatory field on your site (often a custom field) was not sent | Give the field a default, or make it optional for this user |
+| Waiting for approval | A workflow holds the document | Approve it in ERPNext |
+
+The Desk lists **RaqamFlow Operation** (every committed RaqamFlow write with its operation ID and document) and **RaqamFlow Event** (the outbox) help when tracing a request with RaqamFlow support; quote the correlation ID they show.
+
+#### License
+
+MIT

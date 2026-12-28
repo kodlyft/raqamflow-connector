@@ -1,14 +1,14 @@
 app_name = "raqamflow_connector"
-app_title = "Raqamflow Connector"
+app_title = "RaqamFlow Connector"
 app_publisher = "Kodlyft"
-app_description = "A connector of raqamflow and erpnext"
+app_description = "Companion app that lets RaqamFlow work with this ERPNext site"
 app_email = "hello@kodlyft.com"
 app_license = "mit"
 
 # Apps
 # ------------------
 
-# required_apps = []
+required_apps = ["erpnext"]
 
 # Each item in the list will be shown as an app in the apps page
 # add_to_apps_screen = [
@@ -96,13 +96,18 @@ app_license = "mit"
 # ------------
 
 # before_install = "raqamflow_connector.install.before_install"
-# after_install = "raqamflow_connector.install.after_install"
+after_install = "raqamflow_connector.setup.after_install"
 
 # Uninstallation
 # ------------
 
 # before_uninstall = "raqamflow_connector.uninstall.before_uninstall"
 # after_uninstall = "raqamflow_connector.uninstall.after_uninstall"
+
+# Migration
+# ---------
+
+after_migrate = "raqamflow_connector.setup.after_migrate"
 
 # Integration Setup
 # ------------------
@@ -159,34 +164,41 @@ app_license = "mit"
 # ---------------
 # Hook on document methods and events
 
-# doc_events = {
-# 	"*": {
-# 		"on_update": "method",
-# 		"on_cancel": "method",
-# 		"on_trash": "method"
-# 	}
-# }
+transaction_events = {
+	"on_submit": "raqamflow_connector.events.on_submit",
+	"on_cancel": "raqamflow_connector.events.on_cancel",
+	"on_update_after_submit": "raqamflow_connector.events.on_update_after_submit",
+}
+master_events = {
+	"on_update": "raqamflow_connector.events.on_master_update",
+	"on_trash": "raqamflow_connector.events.on_master_trash",
+	"after_rename": "raqamflow_connector.events.on_master_rename",
+}
+
+doc_events = {
+	**{
+		doctype: transaction_events
+		for doctype in (
+			"Sales Order",
+			"Delivery Note",
+			"Sales Invoice",
+			"Payment Entry",
+			"Purchase Order",
+			"Purchase Receipt",
+			"Purchase Invoice",
+			"Journal Entry",
+		)
+	},
+	**{doctype: master_events for doctype in ("Item", "Customer", "Supplier", "Warehouse", "Item Price")},
+}
 
 # Scheduled Tasks
 # ---------------
 
-# scheduler_events = {
-# 	"all": [
-# 		"raqamflow_connector.tasks.all"
-# 	],
-# 	"daily": [
-# 		"raqamflow_connector.tasks.daily"
-# 	],
-# 	"hourly": [
-# 		"raqamflow_connector.tasks.hourly"
-# 	],
-# 	"weekly": [
-# 		"raqamflow_connector.tasks.weekly"
-# 	],
-# 	"monthly": [
-# 		"raqamflow_connector.tasks.monthly"
-# 	],
-# }
+scheduler_events = {
+	"cron": {"*/5 * * * *": ["raqamflow_connector.events.notify_all"]},
+	"daily": ["raqamflow_connector.events.purge_acknowledged"],
+}
 
 # Testing
 # -------
@@ -268,7 +280,7 @@ app_license = "mit"
 # on_social_login = "raqamflow_connector.auth.on_social_login"
 
 # Automatically update python controller files with type annotations for this app.
-# export_python_type_annotations = True
+export_python_type_annotations = True
 
 # default_log_clearing_doctypes = {
 # 	"Logging DocType Name": 30  # days to retain logs
@@ -278,4 +290,3 @@ app_license = "mit"
 # ------------
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
-
