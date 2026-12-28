@@ -1,0 +1,132 @@
+{
+ "creation": "2026-12-29 00:58:05.432303",
+ "modified": "2026-12-29 00:58:05.432303",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "docstatus": 0,
+ "app": "raqamflow_connector",
+ "charts": [],
+ "content": "[{\"id\": \"rfc-head\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>RaqamFlow Connector</b></span>\", \"col\": 12}}, {\"id\": \"rfc-par\", \"type\": \"paragraph\", \"data\": {\"text\": \"Who RaqamFlow may act as, for which companies, and every document it created here.\", \"col\": 12}}, {\"id\": \"rfc-s0\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Settings and access\", \"col\": 3}}, {\"id\": \"rfc-s1\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Operations\", \"col\": 3}}, {\"id\": \"rfc-s2\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Events\", \"col\": 3}}, {\"id\": \"rfc-s3\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Settlement claims\", \"col\": 3}}]",
+ "custom_blocks": [],
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 0,
+ "icon": "link",
+ "idx": 0,
+ "is_hidden": 0,
+ "label": "RaqamFlow Connector",
+ "links": [],
+ "module": "Raqamflow Connector",
+ "name": "RaqamFlow Connector",
+ "number_cards": [],
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "restrict_to_domain": "",
+ "roles": [
+  {
+   "role": "System Manager"
+  }
+ ],
+ "sequence_id": 60.0,
+ "shortcuts": [
+  {
+   "label": "Settings and access",
+   "link_to": "RaqamFlow Connector Settings",
+   "type": "DocType",
+   "doc_view": "",
+   "color": "Grey"
+  },
+  {
+   "label": "Operations",
+   "link_to": "RaqamFlow Operation",
+   "type": "DocType",
+   "doc_view": "List",
+   "color": "Grey"
+  },
+  {
+   "label": "Events",
+   "link_to": "RaqamFlow Event",
+   "type": "DocType",
+   "doc_view": "List",
+   "color": "Grey"
+  },
+  {
+   "label": "Settlement claims",
+   "link_to": "RaqamFlow Allocation",
+   "type": "DocType",
+   "doc_view": "List",
+   "color": "Grey"
+  }
+ ],
+ "sidebar_items": [
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "house",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Home",
+   "link_to": "RaqamFlow Connector",
+   "link_type": "Workspace",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "settings",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Settings and access",
+   "link_to": "RaqamFlow Connector Settings",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "receipt-text",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Operations",
+   "link_to": "RaqamFlow Operation",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "bell",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Events",
+   "link_to": "RaqamFlow Event",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "lock",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Settlement claims",
+   "link_to": "RaqamFlow Allocation",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  }
+ ],
+ "standard": 1,
+ "title": "RaqamFlow Connector",
+ "type": "Workspace"
+}

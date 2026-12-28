@@ -14,6 +14,12 @@
   "allow_stock_read",
   "column_break_r",
   "allow_account_read",
+  "master_section",
+  "master_scope",
+  "customer_group",
+  "column_break_m",
+  "supplier_group",
+  "item_group",
   "write_section",
   "allow_sales_orders",
   "allow_delivery_notes",
@@ -172,12 +178,50 @@
    "fieldtype": "Data",
    "label": "Last notification",
    "read_only": 1
+  },
+  {
+   "fieldname": "master_section",
+   "fieldtype": "Section Break",
+   "label": "Shared customers, suppliers and items",
+   "description": "Customers, suppliers and items are shared across companies in ERPNext. Choosing a company does not share them. Approve which ones RaqamFlow may read and use."
+  },
+  {
+   "fieldname": "master_scope",
+   "fieldtype": "Select",
+   "label": "Sharing",
+   "options": "Not approved\nSelected groups\nAll site records",
+   "default": "Not approved"
+  },
+  {
+   "fieldname": "customer_group",
+   "fieldtype": "Link",
+   "label": "Customer group",
+   "options": "Customer Group",
+   "depends_on": "eval:doc.master_scope=='Selected groups'"
+  },
+  {
+   "fieldname": "column_break_m",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "supplier_group",
+   "fieldtype": "Link",
+   "label": "Supplier group",
+   "options": "Supplier Group",
+   "depends_on": "eval:doc.master_scope=='Selected groups'"
+  },
+  {
+   "fieldname": "item_group",
+   "fieldtype": "Link",
+   "label": "Item group",
+   "options": "Item Group",
+   "depends_on": "eval:doc.master_scope=='Selected groups'"
   }
  ],
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-28 20:34:21.169457",
+ "modified": "2026-12-29 00:50:14.485734",
  "modified_by": "Administrator",
  "module": "Raqamflow Connector",
  "name": "RaqamFlow Connector Access",

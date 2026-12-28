@@ -109,3 +109,74 @@ def capability_view(row) -> dict:
 		"reads": reads,
 		"writes": writes,
 	}
+
+
+SHARED = {
+	"Customer": ("customer_group", "Customer Group"),
+	"Supplier": ("supplier_group", "Supplier Group"),
+	"Item": ("item_group", "Item Group"),
+}
+BY_ITEM = {"Item Price": "item_code", "Item Barcode": "parent", "UOM Conversion Detail": "parent"}
+
+
+def shared_groups(row, doctype) -> list[str] | None:
+	"""The approved groups of a shared master for this grant; None means every record is approved."""
+	scope = row.get("master_scope") or "Not approved"
+	if scope == "All site records":
+		return None
+	field, group_doctype = SHARED[doctype]
+	group = row.get(field) if scope == "Selected groups" else None
+	if not group:
+		raise Refusal("site_scope_not_approved", 403, doctype=doctype)
+	bounds = frappe.db.get_value(group_doctype, group, ["lft", "rgt"], as_dict=True)
+	if not bounds:
+		raise Refusal("site_scope_not_approved", 403, doctype=doctype)
+	return frappe.get_all(
+		group_doctype, filters={"lft": [">=", bounds.lft], "rgt": ["<=", bounds.rgt]}, pluck="name"
+	)
+
+
+def shared_filter(row, doctype) -> list:
+	if doctype not in SHARED:
+		return []
+	groups = shared_groups(row, doctype)
+	return [] if groups is None else [[SHARED[doctype][0], "in", groups]]
+
+
+def allowed(row, doctype, names) -> set:
+	"""Which of these shared records the grant may read or use."""
+	names = sorted({n for n in names if isinstance(n, str)})
+	if not names:
+		return set()
+	groups = shared_groups(row, doctype)
+	if groups is None:
+		return set(names)
+	return set(
+		frappe.get_all(
+			doctype, filters={"name": ["in", names], SHARED[doctype][0]: ["in", groups]}, pluck="name"
+		)
+	)
+
+
+def require_shared(row, doctype, names):
+	names = sorted({n for n in names if isinstance(n, str) and n})
+	outside = [n for n in names if n not in allowed(row, doctype, names)]
+	if outside:
+		raise Refusal("record_not_shared", 403, doctype=doctype, records=outside[:20])
+
+
+def visible_rows(row, doctype, rows) -> list:
+	"""Rows of a shared master, or of its prices and barcodes, that fall inside the grant's approved scope."""
+	if doctype in SHARED:
+		ok = allowed(row, doctype, [r["name"] for r in rows])
+		return [r for r in rows if r["name"] in ok]
+	if doctype in BY_ITEM:
+		key = BY_ITEM[doctype]
+		ok = allowed(row, "Item", [r.get(key) for r in rows])
+		return [r for r in rows if r.get(key) in ok]
+	return rows
+
+
+def desk_permission() -> bool:
+	"""The connector's desk tile is for administrators who manage it, never for the integration user."""
+	return "System Manager" in frappe.get_roles() and frappe.session.user != "Guest"

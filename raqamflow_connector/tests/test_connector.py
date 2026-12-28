@@ -483,19 +483,17 @@ class TestConnector(IntegrationTestCase):
 				"192.168.1.1",
 				"::1",
 				"::ffff:127.0.0.1",
+				"64:ff9b::7f00:1",
 			):
-				with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", (address, 443))]):
+				with patch.object(egress, "lookup", return_value=[address]):
 					with self.assertRaises(egress.Blocked) as ctx:
-						egress.resolve("app.example", 443)
+						egress.resolve("app.example", egress.Deadline(5))
 					self.assertEqual(ctx.exception.reason, "address_not_public", address)
-			with patch(
-				"socket.getaddrinfo",
-				return_value=[(2, 1, 6, "", ("93.184.216.34", 443)), (2, 1, 6, "", ("127.0.0.1", 443))],
-			):
+			with patch.object(egress, "lookup", return_value=["93.184.216.34", "127.0.0.1"]):
 				with self.assertRaises(egress.Blocked):
-					egress.resolve("rebind.example", 443)
+					egress.resolve("rebind.example", egress.Deadline(5))
 			with self.assertRaises(egress.Blocked) as ctx:
-				egress.resolve("93.184.216.34", 443)
+				egress.resolve("93.184.216.34", egress.Deadline(5))
 			self.assertEqual(ctx.exception.reason, "literal_address")
 
 	def test_changes_feed_does_not_lose_rows_sharing_one_timestamp(self):
@@ -617,7 +615,10 @@ class TestConnector(IntegrationTestCase):
 			]
 			for _ in range(2)
 		]
+		receipts = []
 		for inv in invoices:
+			receipt_id = op_id("cod")
+			receipts.append({"operation_id": receipt_id, "amount": 1000})
 			self.run_op(
 				"payment_entry.receive",
 				{
@@ -633,6 +634,7 @@ class TestConnector(IntegrationTestCase):
 						}
 					],
 				},
+				receipt_id,
 			)
 			self.assertEqual(flt(frappe.db.get_value("Sales Invoice", inv["name"], "outstanding_amount")), 0)
 		base = {
@@ -644,7 +646,20 @@ class TestConnector(IntegrationTestCase):
 				{"amount": 1000, "description": "CN-2 " + invoices[1]["name"]},
 			],
 			"reference_no": "PAYOUT-1",
+			"receipts": receipts,
 		}
+		self.refused(
+			"receipts_required",
+			self.run_op,
+			"courier_settlement.post",
+			{**base, "receipts": [], "net_amount": 2000},
+		)
+		self.refused(
+			"receipt_does_not_match",
+			self.run_op,
+			"courier_settlement.post",
+			{**base, "net_amount": 2000, "receipts": [receipts[0] | {"amount": 999}, receipts[1]]},
+		)
 		self.refused(
 			"settlement_not_balanced", self.run_op, "courier_settlement.post", {**base, "net_amount": 1800}
 		)
@@ -688,5 +703,11 @@ class TestConnector(IntegrationTestCase):
 			),
 		)[0][0]
 		self.assertEqual(flt(cleared), 0)
+		self.refused("receipt_already_settled", self.run_op, "courier_settlement.post", payload)
+		self.assertFalse(frappe.db.exists("Journal Entry", {"cheque_no": "PAYOUT-1", "docstatus": 0}))
 		self.cancel("Journal Entry", je["name"])
 		self.assertEqual(frappe.db.get_value("Journal Entry", je["name"], "docstatus"), 2)
+		self.assertFalse(frappe.db.exists("RaqamFlow Allocation", {"result_name": je["name"]}))
+		again = self.run_op("courier_settlement.post", payload)["document"]
+		self.assertEqual(again["docstatus"], 1)
+		self.cancel("Journal Entry", again["name"])

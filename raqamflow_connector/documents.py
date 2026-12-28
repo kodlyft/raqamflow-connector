@@ -29,7 +29,8 @@ TAX_FIELDS = {
 	"included_in_print_rate",
 	"cost_center",
 }
-LINE_FIELDS = {"line", "qty"}
+LINE_FIELDS = {"line", "row", "qty", "item_code", "uom", "conversion_factor", "rate"}
+LINE_CHECKS = ("item_code", "uom", "conversion_factor", "rate")
 PAYMENT_FIELDS = {"mode_of_payment", "amount"}
 ALLOCATION_FIELDS = {"reference_doctype", "reference_name", "allocated_amount"}
 
@@ -171,6 +172,7 @@ def tax_rows(payload):
 
 
 def line_rows(payload):
+	"""Wanted quantities keyed by source row name (stable) or source line position, with optional values to check."""
 	rows = payload.get("lines")
 	if rows is None:
 		return None
@@ -179,10 +181,20 @@ def line_rows(payload):
 	result = {}
 	for idx, row in enumerate(rows, 1):
 		check_keys(row, LINE_FIELDS, f"lines[{idx}]")
-		line = cint(row.get("line"))
-		if line <= 0 or line in result:
+		if row.get("row") is not None:
+			key = row["row"]
+			if not isinstance(key, str) or not key or ("line" in row):
+				refuse("invalid_line", where=f"lines[{idx}]")
+		else:
+			key = cint(row.get("line"))
+			if key <= 0:
+				refuse("invalid_line", where=f"lines[{idx}]")
+		if key in result:
 			refuse("invalid_line", where=f"lines[{idx}]")
-		result[line] = positive(row.get("qty"), f"lines[{idx}].qty")
+		result[key] = {
+			"qty": positive(row.get("qty"), f"lines[{idx}].qty"),
+			**{k: row[k] for k in LINE_CHECKS if k in row},
+		}
 	return result
 
 
@@ -203,7 +215,8 @@ def source_doc(doctype, name, company, field="company"):
 def pick_lines(target, source, link_field, lines, negative=False):
 	if lines is None:
 		return
-	index = {row.name: row.idx for row in source.items}
+	by_row = all(isinstance(k, str) for k in lines)
+	index = {row.name: (row.name if by_row else row.idx) for row in source.items}
 	kept = []
 	for row in target.items:
 		line = index.get(row.get(link_field))
@@ -211,12 +224,23 @@ def pick_lines(target, source, link_field, lines, negative=False):
 			continue
 		wanted = lines.pop(line)
 		available = abs(flt(row.qty))
-		if wanted - available > 1e-9:
+		if wanted["qty"] - available > 1e-9:
 			refuse("qty_exceeds_remaining", 422, line=line, remaining=available)
-		row.qty = -wanted if negative else wanted
+		for key in LINE_CHECKS:
+			if key not in wanted:
+				continue
+			mine = row.get(key)
+			differs = (
+				abs(flt(mine) - flt(wanted[key])) > TOTAL_TOLERANCE
+				if key in ("rate", "conversion_factor")
+				else mine != wanted[key]
+			)
+			if differs:
+				refuse("line_values_differ", 422, line=line, field=key)
+		row.qty = -wanted["qty"] if negative else wanted["qty"]
 		kept.append(row)
 	if lines:
-		refuse("line_not_available", 422, lines=sorted(lines))
+		refuse("line_not_available", 422, lines=sorted(map(str, lines)))
 	target.set("items", kept)
 	for idx, row in enumerate(target.items, 1):
 		row.idx = idx
@@ -593,6 +617,7 @@ def document_cancel(company, payload, row):
 	if doc.docstatus != 1:
 		refuse("not_submitted", 422)
 	doc.cancel()
+	release_claims(doc)
 	return doc
 
 
@@ -622,6 +647,7 @@ def purchase_receipt_create(company, payload, row):
 				"supplier_delivery_note",
 				"submit",
 				"remarks",
+				"expected_grand_total",
 			},
 			"payload",
 		)
@@ -853,10 +879,12 @@ def courier_settlement_post(company, payload, row):
 			"reference_date",
 			"remarks",
 			"submit",
+			"receipts",
 		},
 		"payload",
 	)
 	company_account(payload.get("clearing_account"), company, "clearing_account", types=("Bank", "Cash"))
+	receipts = settled_receipts(payload, company, row)
 	gross = positive(payload.get("gross_amount"), "gross_amount")
 	net = flt(payload.get("net_amount"))
 	if net < 0:
@@ -870,6 +898,8 @@ def courier_settlement_post(company, payload, row):
 		refuse("clearing_lines_required")
 	if abs(sum(line["amount"] for line in clearing) - gross) > TOTAL_TOLERANCE:
 		refuse("settlement_not_balanced", 422, gross=gross, where="clearing_lines")
+	if abs(sum(r["amount"] for r in receipts) - gross) > TOTAL_TOLERANCE:
+		refuse("receipts_do_not_cover_settlement", 422, gross=gross)
 	deductions = settlement_lines(payload, "deductions", DEDUCTION_FIELDS, company, DEDUCTION_ROOTS)
 	credits = settlement_lines(payload, "credits", DEDUCTION_FIELDS, company, CREDIT_ROOTS)
 	debit = net + sum(line["amount"] for line in deductions)
@@ -921,8 +951,89 @@ def courier_settlement_post(company, payload, row):
 			},
 		)
 	je.insert()
+	claim(company, row, "Settlement", receipts, je)
 	submit(je, payload.get("submit", True))
 	return je
+
+
+ALLOCATION = "RaqamFlow Allocation"
+RECEIPT_FIELDS = {"operation_id", "amount"}
+
+
+def settled_receipts(payload, company, row) -> list[dict]:
+	"""Each COD receipt the settlement clears: created through this grant, submitted, into the clearing account, unclaimed."""
+	from raqamflow_connector import operations
+
+	rows = payload.get("receipts")
+	if not isinstance(rows, list) or not rows or len(rows) > MAX_SETTLEMENT_LINES:
+		refuse("receipts_required")
+	result, seen = [], set()
+	for idx, item in enumerate(rows, 1):
+		check_keys(item, RECEIPT_FIELDS, f"receipts[{idx}]")
+		op_id = item.get("operation_id")
+		if not isinstance(op_id, str) or op_id in seen:
+			refuse("invalid_receipt", where=f"receipts[{idx}]")
+		seen.add(op_id)
+		receipt = operations.find(row, op_id)
+		if not receipt or receipt.result_doctype != "Payment Entry" or not receipt.result_name:
+			refuse("receipt_not_found", 404, where=f"receipts[{idx}]")
+		pe = frappe.db.get_value(
+			"Payment Entry",
+			receipt.result_name,
+			["company", "docstatus", "paid_to", "paid_amount", "payment_type"],
+			as_dict=True,
+			for_update=True,
+		)
+		amount = positive(item.get("amount"), f"receipts[{idx}].amount")
+		if (
+			not pe
+			or pe.company != company
+			or pe.docstatus != 1
+			or pe.payment_type != "Receive"
+			or pe.paid_to != payload.get("clearing_account")
+			or abs(flt(pe.paid_amount) - amount) > TOTAL_TOLERANCE
+		):
+			refuse("receipt_does_not_match", 422, where=f"receipts[{idx}]")
+		result.append({"name": receipt.result_name, "operation_id": op_id, "amount": amount})
+	return result
+
+
+def claim_key(company, kind, doctype, name) -> str:
+	import hashlib
+
+	return hashlib.sha256(f"{company}\n{kind}\n{doctype}\n{name}".encode()).hexdigest()[:40]
+
+
+def claim(company, row, kind, receipts, doc):
+	"""One claim per receipt; the unique key refuses a second settlement of the same receipt, whichever grant asks."""
+	for item in receipts:
+		key = claim_key(company, kind, "Payment Entry", item["name"])
+		frappe.db.savepoint("raqamflow_claim")
+		entry = frappe.get_doc(
+			{
+				"doctype": ALLOCATION,
+				"claim_key": key,
+				"company": company,
+				"grant_id": row.name,
+				"kind": kind,
+				"reference_doctype": "Payment Entry",
+				"reference_name": item["name"],
+				"result_doctype": doc.doctype,
+				"result_name": doc.name,
+				"operation_id": item["operation_id"],
+				"amount": item["amount"],
+			}
+		)
+		entry.name = key
+		try:
+			entry.db_insert()
+		except frappe.DuplicateEntryError, frappe.UniqueValidationError:
+			frappe.db.rollback(save_point="raqamflow_claim")
+			refuse("receipt_already_settled", 409, receipt=item["name"])
+
+
+def release_claims(doc):
+	frappe.db.delete(ALLOCATION, {"result_doctype": doc.doctype, "result_name": doc.name})
 
 
 HANDLERS = {
@@ -944,13 +1055,36 @@ HANDLERS = {
 
 SUMMARY_FIELDS = {
 	"Sales Order": ["status", "grand_total", "per_delivered", "per_billed"],
-	"Delivery Note": ["status", "grand_total", "per_billed", "is_return"],
-	"Sales Invoice": ["status", "grand_total", "outstanding_amount", "is_return", "is_pos"],
-	"Payment Entry": ["paid_amount", "unallocated_amount"],
+	"Delivery Note": ["status", "grand_total", "per_billed", "is_return", "return_against"],
+	"Sales Invoice": [
+		"status",
+		"grand_total",
+		"outstanding_amount",
+		"is_return",
+		"is_pos",
+		"return_against",
+		"customer",
+	],
+	"Payment Entry": [
+		"payment_type",
+		"party_type",
+		"party",
+		"paid_from",
+		"paid_to",
+		"paid_amount",
+		"unallocated_amount",
+	],
 	"Purchase Order": ["status", "grand_total", "per_received", "per_billed"],
-	"Purchase Receipt": ["status", "grand_total", "per_billed", "is_return"],
-	"Purchase Invoice": ["status", "grand_total", "outstanding_amount", "is_return"],
+	"Purchase Receipt": ["status", "grand_total", "per_billed", "is_return", "return_against"],
+	"Purchase Invoice": ["status", "grand_total", "outstanding_amount", "is_return", "return_against"],
 	"Journal Entry": ["voucher_type", "total_debit", "total_credit", "cheque_no"],
+}
+LINE_SUMMARY = ["idx", "name", "item_code", "qty", "rate", "uom", "conversion_factor", "warehouse"]
+LINE_LINKS = {
+	"Delivery Note": ["so_detail", "against_sales_order", "dn_detail"],
+	"Sales Invoice": ["so_detail", "dn_detail", "sales_invoice_item"],
+	"Purchase Receipt": ["purchase_order_item", "purchase_receipt_item"],
+	"Purchase Invoice": ["po_detail", "pr_detail"],
 }
 
 
@@ -970,10 +1104,19 @@ def summary(doctype, name) -> dict:
 		"Purchase Receipt",
 		"Purchase Invoice",
 	):
+		child = doctype + " Item"
+		links = [f for f in LINE_LINKS.get(doctype, []) if frappe.get_meta(child).has_field(f)]
 		result["lines"] = frappe.get_all(
-			doctype + " Item",
+			child,
 			filters={"parent": name, "parenttype": doctype},
-			fields=["idx", "name", "item_code", "qty"],
+			fields=[*LINE_SUMMARY, *links],
+			order_by="idx asc",
+		)
+	if doctype == "Payment Entry":
+		result["references"] = frappe.get_all(
+			"Payment Entry Reference",
+			filters={"parent": name, "parenttype": doctype},
+			fields=["reference_doctype", "reference_name", "allocated_amount"],
 			order_by="idx asc",
 		)
 	return result

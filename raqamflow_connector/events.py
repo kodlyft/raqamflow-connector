@@ -56,6 +56,19 @@ def enabled_rows():
 	return [row for row in doc.access if row.enabled]
 
 
+def shares(row, doc) -> bool:
+	"""Whether a site-wide record falls inside the grant's approved sharing scope."""
+	doctype, name = doc.doctype, doc.name
+	if doctype in access.BY_ITEM:
+		doctype, name = "Item", doc.get(access.BY_ITEM[doctype])
+	if doctype not in access.SHARED:
+		return True
+	try:
+		return name in access.allowed(row, doctype, [name])
+	except access.Refusal:
+		return False
+
+
 def record(doc, event_type: str):
 	if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_uninstall:
 		return
@@ -66,7 +79,7 @@ def record(doc, event_type: str):
 	if company:
 		targets = [row for row in rows if row.company == company]
 	else:
-		targets = [row for row in rows if row.allow_master_read]
+		targets = [row for row in rows if row.allow_master_read and shares(row, doc)]
 	if not targets:
 		return
 	fields = TRANSACTION_FIELDS.get(doc.doctype) or MASTER_FIELDS.get(doc.doctype) or []
@@ -106,6 +119,10 @@ def on_submit(doc, method=None):
 
 
 def on_cancel(doc, method=None):
+	if doc.doctype == "Journal Entry":
+		from raqamflow_connector.documents import release_claims
+
+		release_claims(doc)
 	record(doc, frappe.scrub(doc.doctype) + ".cancelled")
 
 

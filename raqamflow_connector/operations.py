@@ -152,6 +152,7 @@ def run(
 	existing = find(row, operation_id)
 	if existing:
 		return with_grant(replay(existing, digest), row)
+	require_shared_refs(row, operation_type, payload)
 
 	frappe.db.savepoint(SAVEPOINT)
 	receipt = frappe.get_doc(
@@ -202,3 +203,21 @@ def run(
 		frappe.db.rollback(save_point=SAVEPOINT)
 		raise access.Refusal("internal_error", 500)
 	return with_grant(view(committed, replayed=False), row)
+
+
+def require_shared_refs(row, operation_type, payload):
+	"""Customers, suppliers and items a write names must be inside the grant's approved sharing scope."""
+	if payload.get("customer"):
+		access.require_shared(row, "Customer", [payload["customer"]])
+	if payload.get("supplier"):
+		access.require_shared(row, "Supplier", [payload["supplier"]])
+	if operation_type in ("payment_entry.receive", "payment_entry.pay") and payload.get("party"):
+		access.require_shared(
+			row, "Customer" if operation_type == "payment_entry.receive" else "Supplier", [payload["party"]]
+		)
+	codes = [i.get("item_code") for i in payload.get("items") or [] if isinstance(i, dict)]
+	codes += [
+		i.get("item_code") for i in payload.get("lines") or [] if isinstance(i, dict) and i.get("item_code")
+	]
+	if codes:
+		access.require_shared(row, "Item", codes)

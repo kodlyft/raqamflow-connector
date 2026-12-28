@@ -148,9 +148,11 @@ def changes(doctype, company, after_modified=None, after_name=None, limit=MAX_PA
 	feed = FEEDS.get(doctype)
 	if not feed:
 		raise access.Refusal("unsupported_feed", 400)
-	access.company_row(company, feed["flag"])
+	grant = access.company_row(company, feed["flag"])
 	limit = max(1, min(cint(limit) or MAX_PAGE, MAX_PAGE))
-	filters = []
+	filters = list(access.shared_filter(grant, doctype))
+	if doctype in access.BY_ITEM:
+		access.shared_groups(grant, "Item")
 	or_filters = None
 	if after_modified:
 		try:
@@ -189,12 +191,13 @@ def changes(doctype, company, after_modified=None, after_name=None, limit=MAX_PA
 		)
 	more = len(rows) > limit
 	rows = rows[:limit]
+	cursor = {"after_modified": str(rows[-1]["modified"]), "after_name": rows[-1]["name"]} if rows else None
+	rows = access.visible_rows(grant, doctype, rows)
 	for row in rows:
 		row["modified"] = str(row["modified"])
 		for key, value in list(row.items()):
 			if hasattr(value, "isoformat"):
 				row[key] = str(value)
-	cursor = {"after_modified": rows[-1]["modified"], "after_name": rows[-1]["name"]} if rows else None
 	return {"ok": True, "rows": rows, "next": cursor, "more": more}
 
 
@@ -280,9 +283,12 @@ def scoped(doctype, company):
 	feed = FEEDS.get(doctype)
 	if not feed or feed.get("child_of") or doctype == "Bin":
 		raise access.Refusal("unsupported_feed", 400)
-	access.company_row(company, feed["flag"])
+	grant = access.company_row(company, feed["flag"])
 	filters = [["company", "=", company]] if feed["company"] == "company" else []
-	return feed, filters
+	filters += access.shared_filter(grant, doctype)
+	if doctype in access.BY_ITEM:
+		access.shared_groups(grant, "Item")
+	return feed, filters, grant
 
 
 def plain(rows):
@@ -294,7 +300,7 @@ def plain(rows):
 
 
 def search(doctype, company, text=None, start=0, limit=50, filters=None) -> dict:
-	feed, scope = scoped(doctype, company)
+	feed, scope, grant = scoped(doctype, company)
 	limit = max(1, min(cint(limit) or 50, MAX_SEARCH))
 	start = max(0, cint(start))
 	extra = []
@@ -320,11 +326,17 @@ def search(doctype, company, text=None, start=0, limit=50, filters=None) -> dict
 		start=start,
 		limit=limit + 1,
 	)
-	return {"ok": True, "rows": plain(rows[:limit]), "more": len(rows) > limit, "start": start}
+	more = len(rows) > limit
+	return {
+		"ok": True,
+		"rows": plain(access.visible_rows(grant, doctype, rows[:limit])),
+		"more": more,
+		"start": start,
+	}
 
 
 def lookup(doctype, company, names=None) -> dict:
-	feed, scope = scoped(doctype, company)
+	feed, scope, grant = scoped(doctype, company)
 	if not isinstance(names, list) or len(names) > MAX_LOOKUP or not all(isinstance(n, str) for n in names):
 		raise access.Refusal("invalid_names", 400, limit=MAX_LOOKUP)
 	if not names:
@@ -335,4 +347,4 @@ def lookup(doctype, company, names=None) -> dict:
 		fields=["name", "modified", *feed["fields"]],
 		limit=len(names),
 	)
-	return {"ok": True, "rows": plain(rows)}
+	return {"ok": True, "rows": plain(access.visible_rows(grant, doctype, rows))}

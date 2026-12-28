@@ -1,0 +1,122 @@
+{
+ "actions": [],
+ "autoname": "prompt",
+ "creation": "2026-12-29 00:48:54.014453",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "claim_key",
+  "company",
+  "grant_id",
+  "kind",
+  "cb",
+  "reference_doctype",
+  "reference_name",
+  "result_doctype",
+  "result_name",
+  "operation_id",
+  "amount"
+ ],
+ "fields": [
+  {
+   "fieldname": "claim_key",
+   "fieldtype": "Data",
+   "label": "Claim key",
+   "read_only": 1,
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "read_only": 1,
+   "options": "Company",
+   "reqd": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "grant_id",
+   "fieldtype": "Data",
+   "label": "Grant",
+   "read_only": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Data",
+   "label": "Kind",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "cb",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reference_doctype",
+   "fieldtype": "Link",
+   "label": "Claimed document type",
+   "read_only": 1,
+   "options": "DocType"
+  },
+  {
+   "fieldname": "reference_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Claimed document",
+   "read_only": 1,
+   "options": "reference_doctype",
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "result_doctype",
+   "fieldtype": "Link",
+   "label": "Claimed by type",
+   "read_only": 1,
+   "options": "DocType"
+  },
+  {
+   "fieldname": "result_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Claimed by",
+   "read_only": 1,
+   "options": "result_doctype",
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "operation_id",
+   "fieldtype": "Data",
+   "label": "Operation",
+   "read_only": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Amount",
+   "read_only": 1
+  }
+ ],
+ "in_create": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-29 00:48:54.014453",
+ "modified_by": "Administrator",
+ "module": "Raqamflow Connector",
+ "name": "RaqamFlow Allocation",
+ "naming_rule": "Set by user",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "reference_name"
+}

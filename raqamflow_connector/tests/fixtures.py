@@ -164,6 +164,7 @@ def setup_access(**flags):
 	settings.enabled = 1
 	settings.set("access", [])
 	defaults = {
+		"master_scope": "All site records",
 		"allow_master_read": 1,
 		"allow_stock_read": 1,
 		"allow_account_read": 1,

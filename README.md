@@ -16,10 +16,13 @@ Supported: Frappe 16 and ERPNext 16. Other major versions are reported as incomp
 3. Open **RaqamFlow Connector Settings** in Desk:
    - tick **Enabled**;
    - add one **Integration access** row per company you want RaqamFlow to use: the integration user, the company, and only the write switches you want (Sales Orders, Delivery Notes, Sales Invoices, Payment Entries, returns, cancellations, purchasing, POS);
+   - under **Shared customers, suppliers and items**, choose what RaqamFlow may read and use. Customers, suppliers and items belong to the whole site, not to one company, so granting a company does not share them. **Not approved** (the default) shares none; **Selected groups** shares only the chosen customer, supplier and item groups (and their sub-groups); **All site records** shares everything. RaqamFlow is refused any record outside this choice, in searches, change feeds, events and documents it creates;
    - save, then click **Apply recommended permissions** and choose the integration user. This creates and grants the role **RaqamFlow Integration** with exactly the rights the ticked switches need, and adds a Company user permission for each granted company. Nothing else in your setup changes.
 4. In RaqamFlow, connect your site with that user (sign in with ERPNext or an API key).
 
-You should see the company in RaqamFlow's ERPNext connection page, and the connector version on its Sync tab once sync is set up.
+You should see the company in RaqamFlow's ERPNext connection page, and the connector version on its Sync tab once sync is set up. Administrators also find **RaqamFlow Connector** on the desk apps screen, with its settings, operations, events and settlement claims.
+
+The integration user can call only the connector's own API and a short list of read-only endpoints. Any other request it makes (saving, submitting, cancelling, renaming, deleting, importing or bulk-editing records through Desk or the REST API) is refused, even if you later give it more roles, and even after its access row is switched off.
 
 ### Approval workflows
 
@@ -30,7 +33,7 @@ If a document type has an active Workflow on your site (for example a Purchase O
 - **Pause one company:** tick **Paused** on its access row. Writes are refused with `paused`; RaqamFlow keeps its queue and resumes when you untick it.
 - **Stop everything:** untick **Enabled**. Every call is refused and no events are recorded.
 - **Revoke access:** remove the access row, or disable the integration user, or delete its API key / OAuth token.
-- **Uninstall:** `bench --site <your site> uninstall-app raqamflow_connector`. This removes only the connector's own tables (operation receipts and the event outbox). Your invoices, orders, payments and stock entries stay exactly as they are. The role **RaqamFlow Integration** and its permissions remain; delete them in Role Permission Manager if you no longer need them.
+- **Uninstall:** `bench --site <your site> uninstall-app raqamflow_connector`. This removes only the connector's own tables (operation receipts, settlement claims and the event outbox). Your invoices, orders, payments and stock entries stay exactly as they are. The role **RaqamFlow Integration** and its permissions remain; delete them in Role Permission Manager if you no longer need them.
 
 ### Upgrade
 

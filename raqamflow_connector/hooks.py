@@ -10,16 +10,15 @@ app_license = "mit"
 
 required_apps = ["erpnext"]
 
-# Each item in the list will be shown as an app in the apps page
-# add_to_apps_screen = [
-# 	{
-# 		"name": "raqamflow_connector",
-# 		"logo": "/assets/raqamflow_connector/logo.png",
-# 		"title": "Raqamflow Connector",
-# 		"route": "/raqamflow_connector",
-# 		"has_permission": "raqamflow_connector.api.permission.has_app_permission",
-# 	}
-# ]
+add_to_apps_screen = [
+	{
+		"name": "raqamflow_connector",
+		"logo": "/assets/raqamflow_connector/images/raqamflow-connector-logo.svg",
+		"title": "RaqamFlow Connector",
+		"route": "/desk/raqamflow-connector",
+		"has_permission": "raqamflow_connector.access.desk_permission",
+	}
+]
 
 # The dock, the rail down the left of the desk, is a document rather than a hook. Author it in
 # Manage Dock on a developer-mode site and press Export to App, and it is written to
@@ -250,7 +249,7 @@ scheduler_events = {
 
 # Request Events
 # ----------------
-# before_request = ["raqamflow_connector.utils.before_request"]
+before_request = ["raqamflow_connector.guard.request_boundary"]
 # after_request = ["raqamflow_connector.utils.after_request"]
 
 # Job Events

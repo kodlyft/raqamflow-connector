@@ -1,0 +1,23 @@
+{
+ "creation": "2026-12-29 00:58:05.432303",
+ "modified": "2026-12-29 00:58:05.432303",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "docstatus": 0,
+ "app": "raqamflow_connector",
+ "doctype": "Desktop Icon",
+ "hidden": 0,
+ "icon_type": "App",
+ "idx": 60,
+ "label": "RaqamFlow Connector",
+ "link": "/desk/raqamflow-connector",
+ "link_type": "External",
+ "logo_url": "/assets/raqamflow_connector/images/raqamflow-connector-logo.svg",
+ "name": "RaqamFlow Connector",
+ "roles": [
+  {
+   "role": "System Manager"
+  }
+ ],
+ "standard": 1
+}
