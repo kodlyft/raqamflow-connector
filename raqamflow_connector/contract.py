@@ -2,11 +2,11 @@ import frappe
 
 from raqamflow_connector import __version__
 
-CONTRACT_VERSIONS = ("1",)
+CONTRACT_VERSIONS = ("2",)
 SUPPORTED_FRAPPE_MAJOR = 16
 SUPPORTED_ERPNEXT_MAJOR = 16
-MIN_RAQAMFLOW_CONTRACT = "1"
-EVENT_VERSION = 1
+MIN_RAQAMFLOW_CONTRACT = "2"
+EVENT_VERSION = 2
 
 READ_CAPABILITIES = {
 	"master_read": "allow_master_read",

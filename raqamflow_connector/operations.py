@@ -23,7 +23,11 @@ def fingerprint(operation_type: str, company: str, payload: dict) -> str:
 	return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def scope_key(user: str, operation_id: str) -> str:
+def scope_key(grant: str, operation_id: str) -> str:
+	return hashlib.sha256(f"grant\n{grant}\n{operation_id}".encode()).hexdigest()[:40]
+
+
+def legacy_key(user: str, operation_id: str) -> str:
 	return hashlib.sha256(f"{user}\n{operation_id}".encode()).hexdigest()[:40]
 
 
@@ -38,12 +42,14 @@ def receipt_fields():
 		"result_name",
 		"committed_at",
 		"correlation_id",
+		"integration_user",
 	]
 
 
 def view(receipt, replayed: bool) -> dict:
 	result = {
 		"ok": True,
+		"instance_id": access.settings().instance_id,
 		"operation_id": receipt.operation_id,
 		"operation_type": receipt.operation_type,
 		"company": receipt.company,
@@ -64,27 +70,48 @@ def replay(receipt, digest: str) -> dict:
 	return view(receipt, replayed=True)
 
 
-def find(user: str, operation_id: str, lock: bool = False):
+def read(key: str, lock: bool = False):
 	if not lock:
-		return frappe.db.get_value(RECEIPT, scope_key(user, operation_id), receipt_fields(), as_dict=True)
+		return frappe.db.get_value(RECEIPT, key, receipt_fields(), as_dict=True)
 	columns = ", ".join(f"`{field}`" for field in receipt_fields())
 	rows = frappe.db.sql(
-		f"select {columns} from `tab{RECEIPT}` where name=%s lock in share mode",
-		scope_key(user, operation_id),
-		as_dict=True,
+		f"select {columns} from `tab{RECEIPT}` where name=%s lock in share mode", key, as_dict=True
 	)
 	return rows[0] if rows else None
 
 
-def status(operation_id: str) -> dict:
+def find(row, operation_id: str, lock: bool = False):
+	receipt = read(scope_key(access.grant_id(row), operation_id), lock)
+	if receipt:
+		return receipt
+	legacy = read(legacy_key(frappe.session.user, operation_id), lock)
+	if legacy and legacy.company == row.company and legacy.integration_user == frappe.session.user:
+		return legacy
+	return None
+
+
+def with_grant(result: dict, row) -> dict:
+	result["grant_id"] = access.grant_id(row)
+	return result
+
+
+def status(operation_id: str, company=None, instance_id=None, grant_id=None) -> dict:
 	if not isinstance(operation_id, str) or not OPERATION_ID.match(operation_id):
 		raise access.Refusal("invalid_operation_id", 400)
-	access.caller_rows()
-	receipt = find(frappe.session.user, operation_id)
+	row = access.company_row(company)
+	access.require_destination(row, instance_id, grant_id)
+	receipt = find(row, operation_id)
 	if not receipt:
-		return {"ok": True, "operation_id": operation_id, "status": "not_committed"}
-	access.company_row(receipt.company)
-	return view(receipt, replayed=True)
+		return with_grant(
+			{
+				"ok": True,
+				"instance_id": access.settings().instance_id,
+				"operation_id": operation_id,
+				"status": "not_committed",
+			},
+			row,
+		)
+	return with_grant(view(receipt, replayed=True), row)
 
 
 def classify(exc: Exception) -> access.Refusal:
@@ -101,7 +128,9 @@ def classify(exc: Exception) -> access.Refusal:
 	return access.Refusal("internal_error", 500)
 
 
-def run(operation_id, operation_type, company, payload, correlation_id=None) -> dict:
+def run(
+	operation_id, operation_type, company, payload, correlation_id=None, instance_id=None, grant_id=None
+) -> dict:
 	if not isinstance(operation_id, str) or not OPERATION_ID.match(operation_id):
 		raise access.Refusal("invalid_operation_id", 400)
 	spec = contract.WRITE_OPERATIONS.get(operation_type)
@@ -113,12 +142,16 @@ def run(operation_id, operation_type, company, payload, correlation_id=None) -> 
 		raise access.Refusal("invalid_correlation_id", 400)
 	access.require_compatible()
 	row = access.company_row(company, spec["flag"], write=True)
+	if not instance_id or not grant_id:
+		raise access.Refusal("destination_required", 400)
+	access.require_destination(row, instance_id, grant_id)
 	user = frappe.session.user
 	digest = fingerprint(operation_type, company, payload)
+	key = scope_key(access.grant_id(row), operation_id)
 
-	existing = find(user, operation_id)
+	existing = find(row, operation_id)
 	if existing:
-		return replay(existing, digest)
+		return with_grant(replay(existing, digest), row)
 
 	frappe.db.savepoint(SAVEPOINT)
 	receipt = frappe.get_doc(
@@ -130,18 +163,18 @@ def run(operation_id, operation_type, company, payload, correlation_id=None) -> 
 			"operation_type": operation_type,
 			"payload_fingerprint": digest,
 			"correlation_id": correlation_id,
-			"scope_key": scope_key(user, operation_id),
+			"scope_key": key,
 		}
 	)
-	receipt.name = scope_key(user, operation_id)
+	receipt.name = key
 	try:
 		receipt.db_insert()
 	except frappe.DuplicateEntryError, frappe.UniqueValidationError:
 		frappe.db.rollback(save_point=SAVEPOINT)
-		winner = find(user, operation_id, lock=True)
+		winner = find(row, operation_id, lock=True)
 		if not winner:
 			raise access.Refusal("operation_in_progress", 409)
-		return replay(winner, digest)
+		return with_grant(replay(winner, digest), row)
 
 	frappe.flags.raqamflow_operation_id = operation_id
 	try:
@@ -164,8 +197,8 @@ def run(operation_id, operation_type, company, payload, correlation_id=None) -> 
 		update_modified=False,
 	)
 	frappe.local.message_log = []
-	committed = find(user, operation_id)
+	committed = read(key)
 	if not committed or committed.result_name != doc.name:
 		frappe.db.rollback(save_point=SAVEPOINT)
 		raise access.Refusal("internal_error", 500)
-	return view(committed, replayed=False)
+	return with_grant(view(committed, replayed=False), row)

@@ -176,6 +176,18 @@ master_events = {
 }
 
 doc_events = {
+	"*": {
+		event: "raqamflow_connector.guard.refuse_direct_write"
+		for event in (
+			"before_insert",
+			"validate",
+			"before_submit",
+			"before_cancel",
+			"before_update_after_submit",
+			"on_trash",
+			"before_rename",
+		)
+	},
 	**{
 		doctype: transaction_events
 		for doctype in (

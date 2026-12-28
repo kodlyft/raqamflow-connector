@@ -4,17 +4,15 @@ import json
 import secrets
 import time
 import uuid
-from urllib.parse import urlsplit
 
 import frappe
 from frappe.utils import add_days, cint, now_datetime
 
-from raqamflow_connector import access, contract
+from raqamflow_connector import access, contract, egress
 
 EVENT = "RaqamFlow Event"
 MAX_PULL = 200
 MAX_ACK = 500
-NOTIFY_TIMEOUT = 10
 
 TRANSACTION_FIELDS = {
 	"Sales Order": ["status", "grand_total", "per_delivered", "per_billed"],
@@ -66,31 +64,31 @@ def record(doc, event_type: str):
 		return
 	company = doc.get("company") if doc.meta.has_field("company") else None
 	if company:
-		consumers = {row.integration_user for row in rows if row.company == company}
+		targets = [row for row in rows if row.company == company]
 	else:
-		consumers = {row.integration_user for row in rows if row.allow_master_read}
-	if not consumers:
+		targets = [row for row in rows if row.allow_master_read]
+	if not targets:
 		return
 	fields = TRANSACTION_FIELDS.get(doc.doctype) or MASTER_FIELDS.get(doc.doctype) or []
-	data = {"docstatus": doc.docstatus, "modified": str(doc.modified)}
+	data = {"docstatus": doc.docstatus, "modified": str(doc.modified), "scope": "company" if company else "site"}
 	for field in fields:
 		value = doc.get(field)
 		data[field] = value if isinstance(value, (int, float, str, type(None))) else str(value)
 	if frappe.flags.raqamflow_renamed_from:
 		data["renamed_from"] = frappe.flags.raqamflow_renamed_from
 	origin = frappe.flags.raqamflow_operation_id
-	for consumer in sorted(consumers):
+	for row in sorted(targets, key=lambda r: r.company):
 		event = frappe.get_doc(
 			{
 				"doctype": EVENT,
 				"event_id": str(uuid.uuid4()),
-				"consumer": consumer,
-				"company": company,
+				"consumer": row.integration_user,
+				"company": row.company,
 				"event_type": event_type,
 				"event_version": contract.EVENT_VERSION,
 				"reference_doctype": doc.doctype,
 				"reference_name": doc.name,
-				"origin_operation": origin,
+				"origin_operation": origin if company else None,
 				"status": "Pending",
 				"data": json.dumps(data, sort_keys=True, default=str),
 			}
@@ -137,14 +135,12 @@ def schedule_notify():
 	)
 
 
-def pull(limit=MAX_PULL) -> dict:
-	rows = access.caller_rows()
-	companies = {row.company for row in rows}
+def pull(company=None, limit=MAX_PULL) -> dict:
+	row = access.company_row(company)
 	limit = max(1, min(cint(limit) or MAX_PULL, MAX_PULL))
-	user = frappe.session.user
 	events = frappe.get_all(
 		EVENT,
-		filters={"consumer": user, "status": "Pending"},
+		filters={"consumer": frappe.session.user, "company": row.company, "status": "Pending"},
 		fields=[
 			"name",
 			"event_id",
@@ -164,8 +160,7 @@ def pull(limit=MAX_PULL) -> dict:
 	more = len(events) > limit
 	result = []
 	for event in events[:limit]:
-		if event.company and event.company not in companies:
-			continue
+		data = json.loads(event.data or "{}")
 		result.append(
 			{
 				"sequence": cint(event.name),
@@ -173,18 +168,26 @@ def pull(limit=MAX_PULL) -> dict:
 				"type": event.event_type,
 				"version": event.event_version,
 				"company": event.company,
+				"scope": data.pop("scope", "company"),
 				"doctype": event.reference_doctype,
 				"name": event.reference_name,
 				"origin_operation": event.origin_operation,
-				"data": json.loads(event.data or "{}"),
+				"data": data,
 				"created": str(event.creation),
 			}
 		)
-	return {"ok": True, "events": result, "more": more}
+	return {
+		"ok": True,
+		"instance_id": access.settings().instance_id,
+		"grant_id": access.grant_id(row),
+		"company": row.company,
+		"events": result,
+		"more": more,
+	}
 
 
-def ack(event_ids) -> dict:
-	access.caller_rows()
+def ack(company, event_ids) -> dict:
+	row = access.company_row(company)
 	if isinstance(event_ids, str):
 		event_ids = json.loads(event_ids)
 	if (
@@ -201,36 +204,35 @@ def ack(event_ids) -> dict:
 		.set(event.status, "Acknowledged")
 		.set(event.acknowledged_at, now_datetime())
 		.where(event.consumer == frappe.session.user)
+		.where(event.company == row.company)
 		.where(event.event_id.isin(event_ids))
 		.where(event.status == "Pending")
 	).run()
 	return {"ok": True, "acknowledged": len(event_ids)}
 
 
-def valid_notify_url(url: str) -> bool:
-	if not isinstance(url, str) or len(url) > 500:
-		return False
-	parts = urlsplit(url)
-	if parts.username or parts.password or parts.fragment or not parts.hostname:
-		return False
-	if parts.scheme == "https":
-		return True
-	return parts.scheme == "http" and bool(frappe.conf.developer_mode) and bool(frappe.conf.allow_tests)
-
-
-def register_notify(url: str) -> dict:
-	rows = access.caller_rows()
-	if not valid_notify_url(url):
-		raise access.Refusal("invalid_notify_url", 400)
+def register_notify(company=None, url=None) -> dict:
+	row = access.company_row(company)
+	if not row.notify_url:
+		raise access.Refusal("notify_not_approved", 403)
+	if url != row.notify_url:
+		raise access.Refusal("notify_url_not_approved", 403)
+	try:
+		egress.check_url(row.notify_url)
+	except egress.Blocked as blocked:
+		raise access.Refusal("invalid_notify_url", 400, reason=blocked.reason)
 	secret = secrets.token_urlsafe(32)
 	settings = frappe.get_doc(access.SETTINGS)
-	for row in settings.access:
-		if row.integration_user == frappe.session.user and row.enabled:
-			row.notify_url = url
-			row.notify_secret = secret
+	for target in settings.access:
+		if target.name == row.name:
+			target.notify_secret = secret
 	settings.flags.ignore_permissions = True
-	settings.save()
-	return {"ok": True, "secret": secret, "companies": sorted(r.company for r in rows)}
+	frappe.flags.raqamflow_connector_internal = True
+	try:
+		settings.save()
+	finally:
+		frappe.flags.raqamflow_connector_internal = False
+	return {"ok": True, "secret": secret, "company": row.company, "grant_id": access.grant_id(row)}
 
 
 def sign(secret: str, timestamp: str, body: bytes) -> str:
@@ -238,26 +240,25 @@ def sign(secret: str, timestamp: str, body: bytes) -> str:
 
 
 def notify_all():
-	import requests
-
 	settings = frappe.get_doc(access.SETTINGS)
 	if not settings.enabled:
 		return
-	targets = {}
 	for row in settings.access:
-		if row.enabled and not row.paused and row.notify_url:
-			targets.setdefault(row.integration_user, row)
-	for user, row in targets.items():
-		pending = frappe.db.count(EVENT, {"consumer": user, "status": "Pending"})
+		if not row.enabled or row.paused or not row.notify_url:
+			continue
+		pending = frappe.db.count(
+			EVENT, {"consumer": row.integration_user, "company": row.company, "status": "Pending"}
+		)
 		if not pending:
 			continue
 		secret = row.get_password("notify_secret", raise_exception=False)
-		if not secret or not valid_notify_url(row.notify_url):
+		if not secret:
 			continue
 		body = json.dumps(
 			{
 				"type": "events_pending",
 				"instance_id": settings.instance_id,
+				"company": row.company,
 				"pending": pending,
 				"notification_id": str(uuid.uuid4()),
 			},
@@ -265,29 +266,21 @@ def notify_all():
 		).encode()
 		timestamp = str(int(time.time()))
 		try:
-			response = requests.post(
+			status = egress.post(
 				row.notify_url,
-				data=body,
-				timeout=NOTIFY_TIMEOUT,
-				allow_redirects=False,
-				headers={
+				body,
+				{
 					"Content-Type": "application/json",
 					"X-RaqamFlow-Connector-Timestamp": timestamp,
 					"X-RaqamFlow-Connector-Signature": sign(secret, timestamp, body),
 				},
 			)
-			outcome = f"{response.status_code} at {now_datetime()}"
-		except requests.RequestException as exc:
-			outcome = f"{type(exc).__name__} at {now_datetime()}"
-		for target in settings.access:
-			if target.integration_user == user:
-				frappe.db.set_value(
-					"RaqamFlow Connector Access",
-					target.name,
-					"last_notify_status",
-					outcome,
-					update_modified=False,
-				)
+			outcome = f"{status} at {now_datetime()}"
+		except egress.Blocked as blocked:
+			outcome = f"blocked:{blocked.reason} at {now_datetime()}"
+		frappe.db.set_value(
+			"RaqamFlow Connector Access", row.name, "last_notify_status", outcome[:140], update_modified=False
+		)
 	access.clear_cache()
 
 

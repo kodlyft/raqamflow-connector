@@ -91,6 +91,21 @@ FEEDS = {
 		],
 		"company": "warehouse",
 	},
+	"Item Group": {"flag": "allow_master_read", "fields": ["item_group_name", "is_group", "parent_item_group"], "company": None},
+	"UOM": {"flag": "allow_master_read", "fields": ["uom_name", "enabled", "must_be_whole_number"], "company": None},
+	"Customer Group": {"flag": "allow_master_read", "fields": ["customer_group_name", "is_group"], "company": None},
+	"Supplier Group": {"flag": "allow_master_read", "fields": ["supplier_group_name", "is_group"], "company": None},
+	"Currency": {"flag": "allow_master_read", "fields": ["currency_name", "enabled"], "company": None},
+	"Sales Taxes and Charges Template": {
+		"flag": "allow_account_read",
+		"fields": ["title", "is_default", "disabled", "tax_category"],
+		"company": "company",
+	},
+	"Purchase Taxes and Charges Template": {
+		"flag": "allow_account_read",
+		"fields": ["title", "is_default", "disabled", "tax_category"],
+		"company": "company",
+	},
 	"Account": {
 		"flag": "allow_account_read",
 		"fields": [
@@ -210,3 +225,98 @@ def document_status(doctype, name, company) -> dict:
 	if not frappe.has_permission(doctype, "read", doc=name):
 		raise access.Refusal("permission_denied", 403)
 	return {"ok": True, "document": documents.summary(doctype, name)}
+
+
+LABEL_FIELDS = {
+	"Item": "item_name",
+	"Customer": "customer_name",
+	"Supplier": "supplier_name",
+	"Warehouse": "warehouse_name",
+	"Price List": "price_list_name",
+	"Mode of Payment": "mode_of_payment",
+	"POS Profile": "name",
+	"Account": "account_name",
+	"Cost Center": "cost_center_name",
+	"Item Price": "item_code",
+}
+SEARCH_FILTERS = {
+	"disabled",
+	"is_group",
+	"root_type",
+	"account_type",
+	"item_group",
+	"customer_group",
+	"supplier_group",
+	"is_stock_item",
+	"price_list",
+	"currency",
+	"selling",
+	"buying",
+	"enabled",
+	"has_variants",
+	"variant_of",
+}
+MAX_SEARCH = 100
+MAX_LOOKUP = 200
+
+
+def scoped(doctype, company):
+	feed = FEEDS.get(doctype)
+	if not feed or feed.get("child_of") or doctype == "Bin":
+		raise access.Refusal("unsupported_feed", 400)
+	access.company_row(company, feed["flag"])
+	filters = [["company", "=", company]] if feed["company"] == "company" else []
+	return feed, filters
+
+
+def plain(rows):
+	for row in rows:
+		for key, value in list(row.items()):
+			if hasattr(value, "isoformat"):
+				row[key] = str(value)
+	return rows
+
+
+def search(doctype, company, text=None, start=0, limit=50, filters=None) -> dict:
+	feed, scope = scoped(doctype, company)
+	limit = max(1, min(cint(limit) or 50, MAX_SEARCH))
+	start = max(0, cint(start))
+	extra = []
+	for key, value in (filters or {}).items() if isinstance(filters, dict) else []:
+		if key not in SEARCH_FILTERS or key not in feed["fields"] or isinstance(value, (list, dict)):
+			raise access.Refusal("unsupported_filter", 400, field=key)
+		extra.append([key, "=", value])
+	or_filters = None
+	if text:
+		if not isinstance(text, str) or len(text) > 140:
+			raise access.Refusal("invalid_search", 400)
+		like = f"%{text}%"
+		or_filters = [["name", "like", like]]
+		label = LABEL_FIELDS.get(doctype)
+		if label and label != "name":
+			or_filters.append([label, "like", like])
+	rows = frappe.get_list(
+		doctype,
+		filters=[*scope, *extra],
+		or_filters=or_filters,
+		fields=["name", "modified", *feed["fields"]],
+		order_by="name asc",
+		start=start,
+		limit=limit + 1,
+	)
+	return {"ok": True, "rows": plain(rows[:limit]), "more": len(rows) > limit, "start": start}
+
+
+def lookup(doctype, company, names=None) -> dict:
+	feed, scope = scoped(doctype, company)
+	if not isinstance(names, list) or len(names) > MAX_LOOKUP or not all(isinstance(n, str) for n in names):
+		raise access.Refusal("invalid_names", 400, limit=MAX_LOOKUP)
+	if not names:
+		return {"ok": True, "rows": []}
+	rows = frappe.get_list(
+		doctype,
+		filters=[*scope, ["name", "in", names]],
+		fields=["name", "modified", *feed["fields"]],
+		limit=len(names),
+	)
+	return {"ok": True, "rows": plain(rows)}

@@ -77,15 +77,25 @@ def health():
 @frappe.whitelist(methods=["POST"])
 @rate_limit(limit=WRITE_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
-def execute(operation_id=None, operation_type=None, company=None, payload=None, correlation_id=None):
-	return operations.run(operation_id, operation_type, company, parse(payload), correlation_id)
+def execute(
+	operation_id=None,
+	operation_type=None,
+	company=None,
+	payload=None,
+	correlation_id=None,
+	instance_id=None,
+	grant_id=None,
+):
+	return operations.run(
+		operation_id, operation_type, company, parse(payload), correlation_id, instance_id, grant_id
+	)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
 @rate_limit(limit=READ_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
-def operation_status(operation_id=None):
-	return operations.status(operation_id)
+def operation_status(operation_id=None, company=None, instance_id=None, grant_id=None):
+	return operations.status(operation_id, company, instance_id, grant_id)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -112,19 +122,33 @@ def outstanding(company=None, party_type=None, party=None, limit=None):
 @frappe.whitelist(methods=["GET", "POST"])
 @rate_limit(limit=READ_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
-def pull_events(limit=None):
-	return events.pull(limit)
+def pull_events(company=None, limit=None):
+	return events.pull(company, limit)
 
 
 @frappe.whitelist(methods=["POST"])
 @rate_limit(limit=WRITE_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
-def ack_events(event_ids=None):
-	return events.ack(parse(event_ids) if event_ids is not None else [])
+def ack_events(company=None, event_ids=None):
+	return events.ack(company, parse(event_ids) if event_ids is not None else [])
 
 
 @frappe.whitelist(methods=["POST"])
 @rate_limit(limit=10, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
-def register_notify(url=None):
-	return events.register_notify(url)
+def register_notify(company=None, url=None):
+	return events.register_notify(company, url)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+@rate_limit(limit=READ_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
+@guarded
+def search(doctype=None, company=None, text=None, start=None, limit=None, filters=None):
+	return reads.search(doctype, company, text, start, limit, parse(filters) if filters else None)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+@rate_limit(limit=READ_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
+@guarded
+def lookup(doctype=None, company=None, names=None):
+	return reads.lookup(doctype, company, parse(names) if names is not None else None)

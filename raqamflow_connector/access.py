@@ -3,6 +3,7 @@ import frappe
 from raqamflow_connector import contract
 
 SETTINGS = "RaqamFlow Connector Settings"
+PRIVILEGED_ROLES = ("System Manager", "Administrator")
 
 
 class Refusal(Exception):
@@ -38,7 +39,20 @@ def caller_rows() -> list:
 	rows = rows_for(user)
 	if not rows:
 		raise Refusal("not_integration_user", 403)
+	if set(frappe.get_roles(user)) & set(PRIVILEGED_ROLES):
+		raise Refusal("privileged_integration_user", 403)
 	return rows
+
+
+def grant_id(row) -> str:
+	return row.name
+
+
+def require_destination(row, instance_id=None, grant=None):
+	if instance_id is not None and instance_id != settings().instance_id:
+		raise Refusal("destination_mismatch", 409, field="instance_id")
+	if grant is not None and grant != grant_id(row):
+		raise Refusal("destination_mismatch", 409, field="grant_id")
 
 
 def require_contract(version: str | None):
@@ -90,6 +104,7 @@ def capability_view(row) -> dict:
 		}
 	return {
 		"company": row.company,
+		"grant_id": grant_id(row),
 		"paused": bool(row.paused),
 		"reads": reads,
 		"writes": writes,

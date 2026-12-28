@@ -4,7 +4,7 @@ import frappe
 from frappe import _
 from frappe.permissions import add_permission, update_permission_property
 
-from raqamflow_connector import access
+from raqamflow_connector import access, contract
 
 ROLE = "RaqamFlow Integration"
 
@@ -28,17 +28,15 @@ READ_ALWAYS = (
 )
 READ_BY_FLAG = {
 	"allow_stock_read": ("Bin",),
-	"allow_account_read": ("Account", "Cost Center", "Sales Invoice", "Purchase Invoice"),
+	"allow_account_read": (
+		"Account",
+		"Cost Center",
+		"Sales Invoice",
+		"Purchase Invoice",
+		"Sales Taxes and Charges Template",
+		"Purchase Taxes and Charges Template",
+	),
 	"allow_pos": ("POS Profile",),
-}
-WRITE_BY_FLAG = {
-	"allow_sales_orders": ("Sales Order",),
-	"allow_delivery_notes": ("Delivery Note",),
-	"allow_sales_invoices": ("Sales Invoice",),
-	"allow_payments": ("Payment Entry", "Journal Entry"),
-	"allow_returns": ("Sales Invoice", "Delivery Note"),
-	"allow_purchasing": ("Purchase Order", "Purchase Receipt", "Purchase Invoice", "Payment Entry"),
-	"allow_pos": ("Sales Invoice",),
 }
 READ_FOR_WRITES = {
 	"allow_delivery_notes": ("Sales Order",),
@@ -93,15 +91,12 @@ def apply_recommended_permissions(integration_user: str) -> dict:
 			if row.get(flag):
 				for doctype in doctypes:
 					plan.setdefault(doctype, set()).add("read")
-		for flag, doctypes in WRITE_BY_FLAG.items():
-			if row.get(flag):
-				for doctype in doctypes:
-					plan.setdefault(doctype, set()).update({"read", "write", "create", "submit"})
-		if row.get("allow_cancellations"):
-			for doctypes in WRITE_BY_FLAG.values():
-				for doctype in doctypes:
-					if doctype in plan and "submit" in plan[doctype]:
-						plan[doctype].add("cancel")
+		for spec in contract.WRITE_OPERATIONS.values():
+			if not spec["doctype"] or not row.get(spec["flag"]):
+				continue
+			plan.setdefault(spec["doctype"], set()).update({"read", "write", *spec["ptypes"]})
+			if row.get("allow_cancellations"):
+				plan[spec["doctype"]].add("cancel")
 	for doctype, ptypes in sorted(plan.items()):
 		if frappe.db.exists("DocType", doctype):
 			grant(doctype, sorted(ptypes))

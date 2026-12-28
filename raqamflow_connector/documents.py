@@ -571,22 +571,22 @@ def payment_entry_pay(company, payload, row):
 
 
 def document_cancel(company, payload, row):
-	check_keys(payload, {"doctype", "name"}, "payload")
+	from raqamflow_connector import operations
+
+	check_keys(payload, {"doctype", "name", "original_operation"}, "payload")
 	doctype = payload.get("doctype")
 	name = payload.get("name")
 	if doctype not in contract.CANCELLABLE_DOCTYPES or not isinstance(name, str):
 		refuse("unsupported_cancellation")
-	created = frappe.db.exists(
-		"RaqamFlow Operation",
-		{
-			"result_doctype": doctype,
-			"result_name": name,
-			"integration_user": frappe.session.user,
-			"company": company,
-		},
-	)
-	if not created:
+	original = payload.get("original_operation")
+	if not isinstance(original, str) or not operations.OPERATION_ID.match(original):
+		refuse("original_operation_required")
+	receipt = operations.find(row, original)
+	if not receipt or receipt.result_doctype != doctype or receipt.result_name != name:
 		refuse("not_created_by_raqamflow", 403)
+	spec = contract.WRITE_OPERATIONS.get(receipt.operation_type) or {}
+	if not spec.get("flag") or not row.get(spec["flag"]):
+		refuse("capability_not_granted", 403, capability=spec.get("flag"))
 	doc = frappe.get_doc(doctype, name)
 	if doc.docstatus == 2:
 		return doc
@@ -810,6 +810,33 @@ def company_account(name, company, where, types=None, roots=None):
 	return account
 
 
+CLEARING_FIELDS = {"amount", "description"}
+CREDIT_ROOTS = ("Expense", "Liability", "Asset", "Income")
+MAX_SETTLEMENT_LINES = 1500
+
+
+def settlement_lines(payload, key, fields, company, roots=None):
+	rows = payload.get(key) or []
+	if not isinstance(rows, list) or len(rows) > MAX_SETTLEMENT_LINES:
+		refuse("invalid_settlement_lines", where=key)
+	result = []
+	for idx, line in enumerate(rows, 1):
+		check_keys(line, fields, f"{key}[{idx}]")
+		if roots:
+			company_account(line.get("account"), company, f"{key}[{idx}].account", roots=roots)
+		description = line.get("description")
+		if not isinstance(description, str) or not description:
+			refuse("description_required", where=f"{key}[{idx}]")
+		result.append(
+			{
+				"account": line.get("account"),
+				"amount": positive(line.get("amount"), f"{key}[{idx}].amount"),
+				"description": description[:140],
+			}
+		)
+	return result
+
+
 def courier_settlement_post(company, payload, row):
 	check_keys(
 		payload,
@@ -819,7 +846,9 @@ def courier_settlement_post(company, payload, row):
 			"bank_account",
 			"gross_amount",
 			"net_amount",
+			"clearing_lines",
 			"deductions",
+			"credits",
 			"reference_no",
 			"reference_date",
 			"remarks",
@@ -836,28 +865,17 @@ def courier_settlement_post(company, payload, row):
 		company_account(payload.get("bank_account"), company, "bank_account", types=("Bank", "Cash"))
 		if payload.get("bank_account") == payload.get("clearing_account"):
 			refuse("same_account", 422, where="bank_account")
-	deductions = payload.get("deductions") or []
-	if not isinstance(deductions, list) or len(deductions) > 50:
-		refuse("invalid_deductions")
-	lines = []
-	for idx, line in enumerate(deductions, 1):
-		check_keys(line, DEDUCTION_FIELDS, f"deductions[{idx}]")
-		company_account(line.get("account"), company, f"deductions[{idx}].account", roots=DEDUCTION_ROOTS)
-		lines.append(
-			{
-				"account": line["account"],
-				"amount": positive(line.get("amount"), f"deductions[{idx}].amount"),
-				"description": line.get("description"),
-			}
-		)
-	if abs(net + sum(line["amount"] for line in lines) - gross) > TOTAL_TOLERANCE:
-		refuse(
-			"settlement_not_balanced",
-			422,
-			gross=gross,
-			net=net,
-			deductions=sum(line["amount"] for line in lines),
-		)
+	clearing = settlement_lines(payload, "clearing_lines", CLEARING_FIELDS, company)
+	if not clearing:
+		refuse("clearing_lines_required")
+	if abs(sum(line["amount"] for line in clearing) - gross) > TOTAL_TOLERANCE:
+		refuse("settlement_not_balanced", 422, gross=gross, where="clearing_lines")
+	deductions = settlement_lines(payload, "deductions", DEDUCTION_FIELDS, company, DEDUCTION_ROOTS)
+	credits = settlement_lines(payload, "credits", DEDUCTION_FIELDS, company, CREDIT_ROOTS)
+	debit = net + sum(line["amount"] for line in deductions)
+	credit = gross + sum(line["amount"] for line in credits)
+	if abs(debit - credit) > TOTAL_TOLERANCE:
+		refuse("settlement_not_balanced", 422, gross=gross, net=net, deductions=debit - net)
 	reference = payload.get("reference_no")
 	if not isinstance(reference, str) or not reference:
 		refuse("reference_required")
@@ -875,16 +893,25 @@ def courier_settlement_post(company, payload, row):
 	)
 	if net:
 		je.append("accounts", {"account": payload["bank_account"], "debit_in_account_currency": net})
-	for line in lines:
+	for line in deductions:
+		je.append(
+			"accounts",
+			{"account": line["account"], "debit_in_account_currency": line["amount"], "user_remark": line["description"]},
+		)
+	for line in credits:
+		je.append(
+			"accounts",
+			{"account": line["account"], "credit_in_account_currency": line["amount"], "user_remark": line["description"]},
+		)
+	for line in clearing:
 		je.append(
 			"accounts",
 			{
-				"account": line["account"],
-				"debit_in_account_currency": line["amount"],
+				"account": payload["clearing_account"],
+				"credit_in_account_currency": line["amount"],
 				"user_remark": line["description"],
 			},
 		)
-	je.append("accounts", {"account": payload["clearing_account"], "credit_in_account_currency": gross})
 	je.insert()
 	submit(je, payload.get("submit", True))
 	return je

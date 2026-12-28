@@ -1,10 +1,11 @@
 import uuid
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, flt, nowdate
 
-from raqamflow_connector import access, events, operations, reads
+from raqamflow_connector import access, egress, events, operations, reads
 from raqamflow_connector.tests import fixtures as f
 
 
@@ -47,8 +48,21 @@ class TestConnector(IntegrationTestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
 
+	def destination(self, company=f.COMPANY):
+		row = next(r for r in access.settings().access if r.company == company)
+		return access.settings().instance_id, row.name
+
 	def run_op(self, operation_type, payload, operation_id=None, company=f.COMPANY):
-		return operations.run(operation_id or op_id(), operation_type, company, payload)
+		instance, grant = self.destination(company)
+		return operations.run(
+			operation_id or op_id(), operation_type, company, payload, None, instance, grant
+		)
+
+	def cancel(self, doctype, name):
+		original = frappe.db.get_value(
+			"RaqamFlow Operation", {"result_doctype": doctype, "result_name": name}, "operation_id"
+		)
+		return self.run_op("document.cancel", {"doctype": doctype, "name": name, "original_operation": original})
 
 	def refused(self, code, fn, *args, **kwargs):
 		with self.assertRaises(access.Refusal) as ctx:
@@ -127,7 +141,9 @@ class TestConnector(IntegrationTestCase):
 		payload["items"][0]["warehouse"] = f.warehouse(f.OTHER_ABBR)
 		theirs = self.run_op("sales_invoice.create", payload, operation_id, company=f.OTHER_COMPANY)
 		self.assertNotEqual(mine["document"]["name"], theirs["document"]["name"])
-		self.assertEqual(operations.status(operation_id)["document"]["name"], theirs["document"]["name"])
+		self.assertEqual(
+			operations.status(operation_id, f.OTHER_COMPANY)["document"]["name"], theirs["document"]["name"]
+		)
 
 	def test_paused_company_refuses_writes_but_reports_capabilities(self):
 		frappe.set_user("Administrator")
@@ -268,7 +284,7 @@ class TestConnector(IntegrationTestCase):
 		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", si["name"], "outstanding_amount")), 0)
 		self.assertEqual(gl_balance("Payment Entry", final["name"])[1], 0)
 
-		self.run_op("document.cancel", {"doctype": "Payment Entry", "name": final["name"]})
+		self.cancel("Payment Entry", final["name"])
 		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", si["name"], "outstanding_amount")), 500)
 
 		ret = self.run_op(
@@ -319,25 +335,157 @@ class TestConnector(IntegrationTestCase):
 			"not_created_by_raqamflow",
 			self.run_op,
 			"document.cancel",
-			{"doctype": "Sales Invoice", "name": outside.name},
+			{"doctype": "Sales Invoice", "name": outside.name, "original_operation": op_id("fake")},
 		)
 
-	def test_events_carry_origin_and_acknowledge_per_consumer(self):
+	def test_events_carry_origin_and_acknowledge_per_company_grant(self):
 		frappe.db.delete("RaqamFlow Event", {"consumer": f.USER})
 		operation_id = op_id("event")
 		result = self.run_op("sales_invoice.create", self.invoice_payload(qty=1), operation_id)
-		pulled = events.pull()["events"]
-		mine = [e for e in pulled if e["name"] == result["document"]["name"]]
+		pulled = events.pull(f.COMPANY)
+		self.assertEqual(pulled["grant_id"], self.destination()[1])
+		mine = [e for e in pulled["events"] if e["name"] == result["document"]["name"]]
 		self.assertEqual(len(mine), 1)
 		self.assertEqual(mine[0]["type"], "sales_invoice.submitted")
 		self.assertEqual(mine[0]["origin_operation"], operation_id)
+		self.assertEqual(mine[0]["company"], f.COMPANY)
 		frappe.set_user(f.OTHER_USER)
-		self.assertFalse([e for e in events.pull()["events"] if e["name"] == result["document"]["name"]])
-		events.ack([mine[0]["event_id"]])
+		self.assertFalse(
+			[e for e in events.pull(f.OTHER_COMPANY)["events"] if e["name"] == result["document"]["name"]]
+		)
+		self.refused("company_not_granted", events.pull, f.COMPANY)
+		events.ack(f.OTHER_COMPANY, [mine[0]["event_id"]])
 		frappe.set_user(f.USER)
-		self.assertTrue([e for e in events.pull()["events"] if e["event_id"] == mine[0]["event_id"]])
-		events.ack([mine[0]["event_id"]])
-		self.assertFalse([e for e in events.pull()["events"] if e["event_id"] == mine[0]["event_id"]])
+		self.assertTrue([e for e in events.pull(f.COMPANY)["events"] if e["event_id"] == mine[0]["event_id"]])
+		events.ack(f.COMPANY, [mine[0]["event_id"]])
+		self.assertFalse([e for e in events.pull(f.COMPANY)["events"] if e["event_id"] == mine[0]["event_id"]])
+
+	def test_one_user_with_two_companies_gets_separate_streams(self):
+		frappe.set_user("Administrator")
+		settings = frappe.get_doc("RaqamFlow Connector Settings")
+		for row in settings.access:
+			row.integration_user = f.USER
+		settings.save(ignore_permissions=True)
+		from raqamflow_connector import setup
+
+		setup.apply_recommended_permissions(f.USER)
+		frappe.db.delete("RaqamFlow Event", {"consumer": f.USER})
+		frappe.set_user(f.USER)
+		first = self.run_op("sales_invoice.create", self.invoice_payload(qty=1))["document"]["name"]
+		payload = self.invoice_payload(qty=1)
+		payload["items"][0]["warehouse"] = f.warehouse(f.OTHER_ABBR)
+		second = self.run_op("sales_invoice.create", payload, company=f.OTHER_COMPANY)["document"]["name"]
+		own = {e["name"] for e in events.pull(f.COMPANY)["events"]}
+		other = {e["name"] for e in events.pull(f.OTHER_COMPANY)["events"]}
+		self.assertIn(first, own)
+		self.assertNotIn(second, own)
+		self.assertIn(second, other)
+		self.assertNotIn(first, other)
+		frappe.set_user("Administrator")
+		f.setup_access()
+
+	def test_wrong_instance_or_grant_is_refused_before_any_write(self):
+		instance, grant = self.destination()
+		operation_id = op_id("dest")
+		for bad in ((instance, "other-grant"), ("other-instance", grant), (None, None)):
+			with self.assertRaises(access.Refusal):
+				operations.run(
+					operation_id, "sales_invoice.create", f.COMPANY, self.invoice_payload(qty=1), None, *bad
+				)
+		self.assertFalse(frappe.db.exists("RaqamFlow Operation", {"operation_id": operation_id}))
+
+	def test_replacing_the_integration_user_on_a_grant_keeps_recovery(self):
+		operation_id = op_id("grant")
+		result = self.run_op("sales_invoice.create", self.invoice_payload(qty=1), operation_id)
+		frappe.set_user("Administrator")
+		settings = frappe.get_doc("RaqamFlow Connector Settings")
+		row = next(r for r in settings.access if r.company == f.COMPANY)
+		row.integration_user = f.OTHER_USER
+		settings.save(ignore_permissions=True)
+		from raqamflow_connector import setup
+
+		setup.apply_recommended_permissions(f.OTHER_USER)
+		frappe.set_user(f.OTHER_USER)
+		found = operations.status(operation_id, f.COMPANY)
+		self.assertEqual(found["document"]["name"], result["document"]["name"])
+		frappe.set_user(f.USER)
+		self.refused("company_not_granted", operations.status, operation_id, f.COMPANY)
+		frappe.set_user("Administrator")
+		f.setup_access()
+
+	def test_direct_native_writes_by_the_integration_user_are_refused(self):
+		doc = frappe.get_doc(
+			{
+				"doctype": "Sales Invoice",
+				"company": f.COMPANY,
+				"customer": self.customer,
+				"due_date": add_days(nowdate(), 5),
+				"items": [{"item_code": self.item, "qty": 1, "rate": 10}],
+			}
+		)
+		with self.assertRaises(frappe.PermissionError):
+			doc.insert()
+		with self.assertRaises(frappe.PermissionError):
+			frappe.get_doc({"doctype": "Payment Entry", "company": f.COMPANY}).insert()
+		with self.assertRaises(frappe.PermissionError):
+			frappe.get_doc({"doctype": "Stock Entry", "company": f.COMPANY}).insert()
+		existing = self.run_op("sales_invoice.create", self.invoice_payload(qty=1))["document"]["name"]
+		with self.assertRaises(frappe.PermissionError):
+			frappe.get_doc("Sales Invoice", existing).cancel()
+
+	def test_integration_user_with_admin_rights_is_refused(self):
+		frappe.set_user("Administrator")
+		user = frappe.get_doc("User", f.USER)
+		user.append("roles", {"role": "System Manager"})
+		user.save(ignore_permissions=True)
+		try:
+			frappe.set_user(f.USER)
+			self.refused("privileged_integration_user", access.caller_rows)
+		finally:
+			frappe.set_user("Administrator")
+			user = frappe.get_doc("User", f.USER)
+			user.set("roles", [r for r in user.roles if r.role != "System Manager"])
+			user.save(ignore_permissions=True)
+
+	def test_notifications_go_only_to_the_administrator_approved_address(self):
+		self.refused("notify_not_approved", events.register_notify, f.COMPANY, "https://evil.example/x")
+		frappe.set_user("Administrator")
+		settings = frappe.get_doc("RaqamFlow Connector Settings")
+		approved = "https://app.raqamflow.example" + egress.NOTIFY_PATH
+		next(r for r in settings.access if r.company == f.COMPANY).notify_url = approved
+		settings.save(ignore_permissions=True)
+		frappe.set_user(f.USER)
+		self.refused("notify_url_not_approved", events.register_notify, f.COMPANY, "https://evil.example/x")
+		with patch.object(egress, "resolve", return_value="93.184.216.34"):
+			self.assertTrue(events.register_notify(f.COMPANY, approved)["secret"])
+
+	def test_notification_egress_refuses_unsafe_destinations(self):
+		blocked = {
+			"http://app.example" + egress.NOTIFY_PATH: "https_required",
+			"https://app.example/other": "path_not_allowed",
+			"https://user:pw@app.example" + egress.NOTIFY_PATH: "invalid_url",
+			"https://app.example:8443" + egress.NOTIFY_PATH: "port_not_allowed",
+			"https://app.example" + egress.NOTIFY_PATH + "?x=1": "invalid_url",
+		}
+		with patch.object(egress, "development", return_value=False):
+			for url, reason in blocked.items():
+				with self.assertRaises(egress.Blocked) as ctx:
+					egress.check_url(url)
+				self.assertEqual(ctx.exception.reason, reason, url)
+			for address in ("127.0.0.1", "10.0.0.5", "169.254.169.254", "192.168.1.1", "::1", "::ffff:127.0.0.1"):
+				with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", (address, 443))]):
+					with self.assertRaises(egress.Blocked) as ctx:
+						egress.resolve("app.example", 443)
+					self.assertEqual(ctx.exception.reason, "address_not_public", address)
+			with patch(
+				"socket.getaddrinfo",
+				return_value=[(2, 1, 6, "", ("93.184.216.34", 443)), (2, 1, 6, "", ("127.0.0.1", 443))],
+			):
+				with self.assertRaises(egress.Blocked):
+					egress.resolve("rebind.example", 443)
+			with self.assertRaises(egress.Blocked) as ctx:
+				egress.resolve("93.184.216.34", 443)
+			self.assertEqual(ctx.exception.reason, "literal_address")
 
 	def test_changes_feed_does_not_lose_rows_sharing_one_timestamp(self):
 		frappe.set_user("Administrator")
@@ -480,6 +628,10 @@ class TestConnector(IntegrationTestCase):
 			"clearing_account": clearing,
 			"bank_account": f.cash_account(),
 			"gross_amount": 2000,
+			"clearing_lines": [
+				{"amount": 1000, "description": "CN-1 " + invoices[0]["name"]},
+				{"amount": 1000, "description": "CN-2 " + invoices[1]["name"]},
+			],
 			"reference_no": "PAYOUT-1",
 		}
 		self.refused(
@@ -489,7 +641,12 @@ class TestConnector(IntegrationTestCase):
 			"same_account",
 			self.run_op,
 			"courier_settlement.post",
-			{**base, "bank_account": clearing, "net_amount": 1850, "deductions": [{"account": fees, "amount": 150}]},
+			{
+				**base,
+				"bank_account": clearing,
+				"net_amount": 1850,
+				"deductions": [{"account": fees, "amount": 150, "description": "Courier charges"}],
+			},
 		)
 		operation_id = op_id("payout")
 		payload = {
@@ -520,5 +677,5 @@ class TestConnector(IntegrationTestCase):
 			),
 		)[0][0]
 		self.assertEqual(flt(cleared), 0)
-		self.run_op("document.cancel", {"doctype": "Journal Entry", "name": je["name"]})
+		self.cancel("Journal Entry", je["name"])
 		self.assertEqual(frappe.db.get_value("Journal Entry", je["name"], "docstatus"), 2)
