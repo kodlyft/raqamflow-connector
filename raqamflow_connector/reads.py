@@ -91,10 +91,26 @@ FEEDS = {
 		],
 		"company": "warehouse",
 	},
-	"Item Group": {"flag": "allow_master_read", "fields": ["item_group_name", "is_group", "parent_item_group"], "company": None},
-	"UOM": {"flag": "allow_master_read", "fields": ["uom_name", "enabled", "must_be_whole_number"], "company": None},
-	"Customer Group": {"flag": "allow_master_read", "fields": ["customer_group_name", "is_group"], "company": None},
-	"Supplier Group": {"flag": "allow_master_read", "fields": ["supplier_group_name", "is_group"], "company": None},
+	"Item Group": {
+		"flag": "allow_master_read",
+		"fields": ["item_group_name", "is_group", "parent_item_group"],
+		"company": None,
+	},
+	"UOM": {
+		"flag": "allow_master_read",
+		"fields": ["uom_name", "enabled", "must_be_whole_number"],
+		"company": None,
+	},
+	"Customer Group": {
+		"flag": "allow_master_read",
+		"fields": ["customer_group_name", "is_group"],
+		"company": None,
+	},
+	"Supplier Group": {
+		"flag": "allow_master_read",
+		"fields": ["supplier_group_name", "is_group"],
+		"company": None,
+	},
 	"Currency": {"flag": "allow_master_read", "fields": ["currency_name", "enabled"], "company": None},
 	"Sales Taxes and Charges Template": {
 		"flag": "allow_account_read",

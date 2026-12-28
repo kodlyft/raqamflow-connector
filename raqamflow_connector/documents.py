@@ -896,12 +896,20 @@ def courier_settlement_post(company, payload, row):
 	for line in deductions:
 		je.append(
 			"accounts",
-			{"account": line["account"], "debit_in_account_currency": line["amount"], "user_remark": line["description"]},
+			{
+				"account": line["account"],
+				"debit_in_account_currency": line["amount"],
+				"user_remark": line["description"],
+			},
 		)
 	for line in credits:
 		je.append(
 			"accounts",
-			{"account": line["account"], "credit_in_account_currency": line["amount"], "user_remark": line["description"]},
+			{
+				"account": line["account"],
+				"credit_in_account_currency": line["amount"],
+				"user_remark": line["description"],
+			},
 		)
 	for line in clearing:
 		je.append(

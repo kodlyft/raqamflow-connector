@@ -70,7 +70,11 @@ def record(doc, event_type: str):
 	if not targets:
 		return
 	fields = TRANSACTION_FIELDS.get(doc.doctype) or MASTER_FIELDS.get(doc.doctype) or []
-	data = {"docstatus": doc.docstatus, "modified": str(doc.modified), "scope": "company" if company else "site"}
+	data = {
+		"docstatus": doc.docstatus,
+		"modified": str(doc.modified),
+		"scope": "company" if company else "site",
+	}
 	for field in fields:
 		value = doc.get(field)
 		data[field] = value if isinstance(value, (int, float, str, type(None))) else str(value)

@@ -62,7 +62,9 @@ class TestConnector(IntegrationTestCase):
 		original = frappe.db.get_value(
 			"RaqamFlow Operation", {"result_doctype": doctype, "result_name": name}, "operation_id"
 		)
-		return self.run_op("document.cancel", {"doctype": doctype, "name": name, "original_operation": original})
+		return self.run_op(
+			"document.cancel", {"doctype": doctype, "name": name, "original_operation": original}
+		)
 
 	def refused(self, code, fn, *args, **kwargs):
 		with self.assertRaises(access.Refusal) as ctx:
@@ -358,7 +360,9 @@ class TestConnector(IntegrationTestCase):
 		frappe.set_user(f.USER)
 		self.assertTrue([e for e in events.pull(f.COMPANY)["events"] if e["event_id"] == mine[0]["event_id"]])
 		events.ack(f.COMPANY, [mine[0]["event_id"]])
-		self.assertFalse([e for e in events.pull(f.COMPANY)["events"] if e["event_id"] == mine[0]["event_id"]])
+		self.assertFalse(
+			[e for e in events.pull(f.COMPANY)["events"] if e["event_id"] == mine[0]["event_id"]]
+		)
 
 	def test_one_user_with_two_companies_gets_separate_streams(self):
 		frappe.set_user("Administrator")
@@ -409,7 +413,7 @@ class TestConnector(IntegrationTestCase):
 		found = operations.status(operation_id, f.COMPANY)
 		self.assertEqual(found["document"]["name"], result["document"]["name"])
 		frappe.set_user(f.USER)
-		self.refused("company_not_granted", operations.status, operation_id, f.COMPANY)
+		self.refused("not_integration_user", operations.status, operation_id, f.COMPANY)
 		frappe.set_user("Administrator")
 		f.setup_access()
 
@@ -472,7 +476,14 @@ class TestConnector(IntegrationTestCase):
 				with self.assertRaises(egress.Blocked) as ctx:
 					egress.check_url(url)
 				self.assertEqual(ctx.exception.reason, reason, url)
-			for address in ("127.0.0.1", "10.0.0.5", "169.254.169.254", "192.168.1.1", "::1", "::ffff:127.0.0.1"):
+			for address in (
+				"127.0.0.1",
+				"10.0.0.5",
+				"169.254.169.254",
+				"192.168.1.1",
+				"::1",
+				"::ffff:127.0.0.1",
+			):
 				with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", (address, 443))]):
 					with self.assertRaises(egress.Blocked) as ctx:
 						egress.resolve("app.example", 443)

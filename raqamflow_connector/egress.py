@@ -121,7 +121,7 @@ def post(url: str, body: bytes, headers: dict) -> int:
 		return response.status
 	except ssl.SSLError:
 		raise Blocked("tls_failed") from None
-	except (OSError, http.client.HTTPException):
+	except OSError, http.client.HTTPException:
 		raise Blocked("connection_failed") from None
 	finally:
 		conn.close()
