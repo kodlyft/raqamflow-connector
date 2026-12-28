@@ -6,6 +6,7 @@ authors = [
 description = "A connector of raqamflow and erpnext"
 requires-python = ">=3.14"
 readme = "README.md"
+license-files = ["license.txt"]
 dynamic = ["version"]
 dependencies = [
     # "frappe~=16.0.0" # Installed and managed by bench.

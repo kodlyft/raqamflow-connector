@@ -49,6 +49,17 @@ If a document type has an active Workflow on your site (for example a Purchase O
 
 The Desk lists **RaqamFlow Operation** (every committed RaqamFlow write with its operation ID and document) and **RaqamFlow Event** (the outbox) help when tracing a request with RaqamFlow support; quote the correlation ID they show.
 
+### Releasing (maintainers)
+
+Releases come from `.github/workflows/release.yml`, the same flow as RaqamFlow:
+
+1. Bump `__version__` in `raqamflow_connector/__init__.py` (stable `MAJOR.MINOR.PATCH`). When the API changes, also update `CONTRACT_VERSIONS` in `contract.py`.
+2. Push to `version-16` (or run the workflow by hand).
+3. The workflow runs pre-commit, builds the wheel and sdist, and checks them with `.github/scripts/check_dist.py`: matching versions and tag, a declared contract version, required files and DocTypes, the license, no secrets, and an identical wheel rebuilt from the sdist.
+4. It tags the built commit `v<version>` and publishes a GitHub Release with the artifacts and `SHA256SUMS`. If the tag already exists on another commit, nothing is published until the version is bumped.
+
+Check a build locally: `bash .github/scripts/build_dist.sh dist && python .github/scripts/check_dist.py dist --tag v<version>` (needs `pip install build==1.6.1`).
+
 #### License
 
 MIT
