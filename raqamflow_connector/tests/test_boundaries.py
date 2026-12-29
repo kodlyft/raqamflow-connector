@@ -65,9 +65,13 @@ class TestBoundaries(base.TestConnector):
 
 	def test_integration_user_reaches_only_the_connector_and_read_endpoints(self):
 		self.assertTrue(guard.allowed_request("/api/method/raqamflow_connector.api.v1.execute", "POST"))
-		self.assertTrue(guard.allowed_request("/api/resource/Item", "GET"))
-		self.assertTrue(guard.allowed_request("/api/method/frappe.client.get_list", "POST"))
-		for path, method in (
+		self.assertTrue(
+			guard.allowed_request("/api/resource/Item", "GET", {"fields": '["name"]', "limit_page_length": 1})
+		)
+		self.assertTrue(guard.allowed_request("/api/resource/Company/X", "GET"))
+		self.assertTrue(guard.allowed_request("/api/method/frappe.integrations.oauth2.authorize", "GET"))
+		self.assertTrue(guard.allowed_request("/login", "GET"))
+		for case in (
 			("/api/resource/Item", "POST"),
 			("/api/resource/Sales Invoice/SINV-1", "PUT"),
 			("/api/resource/Item/X", "DELETE"),
@@ -84,8 +88,21 @@ class TestBoundaries(base.TestConnector):
 			("/api/method/run_doc_method", "POST"),
 			("/api/v2/document/Item/X", "PUT"),
 			("/app/item", "GET"),
+			("/api/resource/Item", "GET"),
+			("/api/resource/Item/X", "GET"),
+			("/api/resource/Customer", "GET", {"fields": '["name","customer_name"]', "limit_page_length": 1}),
+			("/api/resource/Item Price", "GET", {"fields": '["name"]', "limit_page_length": 20}),
+			("/api/resource/Item Barcode", "GET", {"fields": '["name"]', "limit_page_length": 1}),
+			("/api/method/frappe.client.get_list", "POST"),
+			("/api/method/frappe.client.get", "POST"),
+			("/api/method/frappe.client.get_value", "POST"),
+			("/api/method/frappe.client.get_count", "POST"),
+			("/api/method/frappe.desk.search.search_link", "POST"),
+			("/api/method/frappe.client.get_doc_permissions", "POST", {"doctype": "Item", "docname": "X"}),
+			("/api/method/frappe.client.has_permission", "POST", {"doctype": "Item", "docname": "X"}),
+			("/printview", "GET"),
 		):
-			self.assertFalse(guard.allowed_request(path, method), (path, method))
+			self.assertFalse(guard.allowed_request(*case), case)
 
 	def test_request_boundary_refuses_a_native_write_even_with_native_rights(self):
 		request = SimpleNamespace(path="/api/method/frappe.client.set_value", method="POST")
@@ -101,7 +118,7 @@ class TestBoundaries(base.TestConnector):
 		self.grant(master_scope="Not approved")
 		self.refused("site_scope_not_approved", reads.search, "Customer", f.COMPANY)
 		self.refused(
-			"record_not_shared",
+			"site_scope_not_approved",
 			self.run_op,
 			"sales_order.create",
 			{
@@ -130,6 +147,22 @@ class TestBoundaries(base.TestConnector):
 		self.assertEqual(
 			[r["name"] for r in reads.lookup("Customer", f.COMPANY, [self.customer])["rows"]], [self.customer]
 		)
+
+	def test_native_reads_follow_the_sharing_scope(self):
+		self.grant(master_scope="Not approved")
+		self.assertEqual(frappe.get_list("Customer", filters={"name": self.customer}), [])
+		self.assertEqual(frappe.get_list("Item", filters={"name": self.item}), [])
+		self.assertFalse(frappe.has_permission("Customer", "read", doc=self.customer))
+		self.assertFalse(frappe.has_permission("Item", "read", doc=self.item))
+		self.grant(master_scope="All site records")
+		self.assertEqual([r.name for r in frappe.get_list("Item", filters={"name": self.item})], [self.item])
+		self.assertTrue(frappe.has_permission("Customer", "read", doc=self.customer))
+
+	def test_native_reads_of_other_users_are_unchanged(self):
+		self.grant(master_scope="Not approved")
+		frappe.set_user("Administrator")
+		self.assertEqual(guard.scope_condition("Item"), "")
+		self.assertTrue(guard.scope_permission(frappe.get_doc("Item", self.item)))
 
 	def test_receipt_lines_are_matched_by_remote_row_and_checked(self):
 		po = self.run_op(

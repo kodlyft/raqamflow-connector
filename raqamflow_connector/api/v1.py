@@ -152,3 +152,10 @@ def search(doctype=None, company=None, text=None, start=None, limit=None, filter
 @guarded
 def lookup(doctype=None, company=None, names=None):
 	return reads.lookup(doctype, company, parse(names) if names is not None else None)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+@rate_limit(limit=READ_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
+@guarded
+def report(company=None, name=None, filters=None):
+	return reads.report(company, name, parse(filters))

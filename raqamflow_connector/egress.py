@@ -174,7 +174,7 @@ def post(url: str, body: bytes, headers: dict) -> int:
 			body=body,
 			headers={**headers, "Host": parts.netloc, "Connection": "close", "Accept-Encoding": "identity"},
 		)
-		conn.sock.settimeout(deadline.cap())
+		(conn.tls or conn.raw).settimeout(deadline.cap())
 		response = conn.getresponse()
 		if 300 <= response.status < 400:
 			raise Blocked("redirect_refused")
@@ -183,7 +183,7 @@ def post(url: str, body: bytes, headers: dict) -> int:
 			raise Blocked("response_too_large")
 		received = 0
 		while True:
-			conn.sock.settimeout(deadline.cap())
+			(conn.tls or conn.raw).settimeout(deadline.cap())
 			chunk = response.read1(CHUNK)
 			if not chunk:
 				break

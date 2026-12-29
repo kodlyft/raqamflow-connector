@@ -158,6 +158,22 @@ def allowed(row, doctype, names) -> set:
 	)
 
 
+def user_groups(user: str, doctype: str) -> list[str] | None:
+	"""Union of the approved groups across the user's enabled grants; None when one grant approves every record."""
+	doc = settings()
+	rows = [r for r in doc.access if r.integration_user == user and r.enabled] if doc.enabled else []
+	found = set()
+	for row in rows:
+		try:
+			groups = shared_groups(row, doctype)
+		except Refusal:
+			continue
+		if groups is None:
+			return None
+		found.update(groups)
+	return sorted(found)
+
+
 def require_shared(row, doctype, names):
 	names = sorted({n for n in names if isinstance(n, str) and n})
 	outside = [n for n in names if n not in allowed(row, doctype, names)]

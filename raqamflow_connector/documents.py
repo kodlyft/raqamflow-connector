@@ -291,6 +291,8 @@ def finish(doc, payload, default_submit=True):
 	doc.flags.ignore_mandatory = False
 	if hasattr(doc, "set_missing_values"):
 		doc.set_missing_values()
+	if doc.flags.raqamflow_pos_refund:
+		pos_refund(doc, *doc.flags.raqamflow_pos_refund)
 	doc.insert()
 	expected = payload.get("expected_grand_total")
 	if expected is not None and abs(flt(doc.grand_total) - flt(expected)) > TOTAL_TOLERANCE:
@@ -417,41 +419,265 @@ def sales_invoice_create(company, payload, row):
 	return finish(doc, payload)
 
 
-def make_return(doctype, company, payload, link_field, with_stock_flag=False):
+def return_warehouse(name, company):
+	values = frappe.db.get_value("Warehouse", name, ["company", "is_group", "disabled"], as_dict=True)
+	if not isinstance(name, str) or not values or values.company != company or values.is_group:
+		refuse("invalid_warehouse", 422)
+	if values.disabled:
+		refuse("warehouse_disabled", 422)
+	return name
+
+
+def rows_by_delivery(source, lines):
+	"""Credit-note lines may name the delivery note row; translate them to the invoice row that billed it."""
+	if not lines or not any(isinstance(k, str) and k.startswith("dn:") for k in lines):
+		return lines
+	billed = {row.dn_detail: row.name for row in source.items if row.get("dn_detail")}
+	result = {}
+	for key, wanted in lines.items():
+		if isinstance(key, str) and key.startswith("dn:"):
+			found = billed.get(key[3:])
+			if not found:
+				refuse("line_not_available", 422, lines=[key])
+			key = found
+		if key in result:
+			refuse("invalid_line", line=key)
+		result[key] = wanted
+	return result
+
+
+def make_return(doctype, company, payload, link_field, row, with_stock_flag=False):
 	from erpnext.controllers.sales_and_purchase_return import make_return_doc
 
 	allowed = {"return_against", "lines", "posting_date", "submit", "remarks", "expected_grand_total"}
 	if with_stock_flag:
-		allowed.add("update_stock")
+		allowed.update({"update_stock", "include_charges", "refund_mode"})
+	if doctype == "Delivery Note":
+		allowed.add("set_warehouse")
 	check_keys(payload, allowed, "payload")
 	source = source_doc(doctype, payload.get("return_against"), company)
 	if source.get("is_return"):
 		refuse("source_is_return", 422)
+	party = "customer" if source.get("customer") else "supplier"
+	access.require_shared(row, party.title(), [source.get(party)])
 	doc = make_return_doc(doctype, source.name)
-	pick_lines(doc, source, link_field, line_rows(payload), negative=True)
+	lines = line_rows(payload)
+	if doctype == "Sales Invoice":
+		lines = rows_by_delivery(source, lines)
+	pick_lines(doc, source, link_field, lines, negative=True)
 	if doc.meta.has_field("update_outstanding_for_self"):
 		doc.update_outstanding_for_self = 0
 	if with_stock_flag and not source.get("update_stock"):
 		doc.update_stock = cint(payload.get("update_stock"))
+	if with_stock_flag and not cint(payload.get("include_charges")):
+		doc.set("taxes", [row for row in doc.get("taxes") or [] if row.charge_type != "Actual"])
+	if payload.get("set_warehouse"):
+		warehouse = return_warehouse(payload["set_warehouse"], company)
+		doc.set_warehouse = warehouse
+		for item in doc.items:
+			item.warehouse = warehouse
 	for key in ("posting_date", "remarks"):
 		if payload.get(key):
 			doc.set(key, payload[key])
 	if not doc.items:
 		refuse("nothing_to_return", 422)
 	guard_mapped_items(doc, stock=bool(doc.get("update_stock", 1)))
+	if doctype == "Sales Invoice" and source.get("is_pos"):
+		doc.flags.raqamflow_pos_refund = (source, payload.get("refund_mode"))
 	return finish(doc, payload)
 
 
+def pos_refund(doc, source, mode=None):
+	"""A till return pays the customer back in the same document, in the sale's tender or one its register takes."""
+	from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
+
+	allowed = set(
+		frappe.get_all(
+			"POS Payment Method",
+			filters={"parent": source.pos_profile, "parenttype": "POS Profile"},
+			pluck="mode_of_payment",
+		)
+	)
+	mode = mode or next((p.mode_of_payment for p in source.payments if flt(p.amount)), None)
+	if not mode or mode not in allowed:
+		refuse("mode_of_payment_not_in_profile", 422)
+	doc.calculate_taxes_and_totals()
+	amount = flt(doc.rounded_total or doc.grand_total)
+	doc.set("payments", [])
+	doc.append(
+		"payments",
+		{
+			"mode_of_payment": mode,
+			"amount": amount,
+			"account": get_bank_cash_account(mode, doc.company).get("account"),
+		},
+	)
+	doc.calculate_taxes_and_totals()
+
+
 def sales_invoice_return(company, payload, row):
-	return make_return("Sales Invoice", company, payload, "sales_invoice_item", with_stock_flag=True)
+	return make_return("Sales Invoice", company, payload, "sales_invoice_item", row, with_stock_flag=True)
 
 
 def delivery_note_return(company, payload, row):
-	return make_return("Delivery Note", company, payload, "dn_detail")
+	return make_return("Delivery Note", company, payload, "dn_detail", row)
 
 
 def purchase_receipt_return(company, payload, row):
-	return make_return("Purchase Receipt", company, payload, "purchase_receipt_item")
+	return make_return("Purchase Receipt", company, payload, "purchase_receipt_item", row)
+
+
+def item_price_set(company, payload, row):
+	"""Set one item's selling price on one price list, only if it still holds the price RaqamFlow last saw."""
+	check_keys(payload, {"item_code", "price_list", "price_list_rate", "uom", "previous_rate"}, "payload")
+	item = payload.get("item_code")
+	if not isinstance(item, str) or not frappe.db.exists("Item", item):
+		refuse("unknown_items", 422, items=[item])
+	access.require_shared(row, "Item", [item])
+	values = frappe.db.get_value("Item", item, ["disabled", "has_variants", "stock_uom"], as_dict=True)
+	if values.disabled or values.has_variants:
+		refuse("item_not_priceable", 422)
+	price_list = frappe.db.get_value(
+		"Price List", payload.get("price_list"), ["name", "currency", "selling", "enabled"], as_dict=True
+	)
+	if not price_list or not price_list.selling or not price_list.enabled:
+		refuse("invalid_price_list", 422)
+	if price_list.currency != frappe.get_cached_value("Company", company, "default_currency"):
+		refuse("multi_currency_unsupported", 422)
+	uom = payload.get("uom") or values.stock_uom
+	if uom != values.stock_uom:
+		refuse("uom_unsupported", 422)
+	rate = flt(payload.get("price_list_rate"))
+	if rate < 0:
+		refuse("invalid_rate", 422)
+	today = getdate()
+	found = [
+		r
+		for r in frappe.get_all(
+			"Item Price",
+			filters={"item_code": item, "price_list": price_list.name},
+			fields=["name", "price_list_rate", "uom", "customer", "supplier", "valid_from", "valid_upto"],
+			for_update=True,
+		)
+		if (r.uom or uom) == uom
+		and not r.customer
+		and not r.supplier
+		and (not r.valid_from or getdate(r.valid_from) <= today)
+		and (not r.valid_upto or getdate(r.valid_upto) >= today)
+	]
+	if len(found) > 1:
+		refuse("ambiguous_price", 409, prices=[r.name for r in found][:5])
+	previous = payload.get("previous_rate")
+	current = found[0].price_list_rate if found else None
+	if (previous is None) != (current is None) or (
+		current is not None and abs(flt(current) - flt(previous)) > TOTAL_TOLERANCE
+	):
+		refuse("price_changed_remotely", 409, current=current)
+	if found:
+		doc = frappe.get_doc("Item Price", found[0].name)
+		if abs(flt(doc.price_list_rate) - rate) <= TOTAL_TOLERANCE:
+			return doc
+		doc.price_list_rate = rate
+		doc.save()
+		return doc
+	doc = frappe.get_doc(
+		{
+			"doctype": "Item Price",
+			"item_code": item,
+			"price_list": price_list.name,
+			"uom": uom,
+			"price_list_rate": rate,
+		}
+	)
+	doc.insert()
+	return doc
+
+
+def created_through(row, doctype, name) -> bool:
+	"""Whether this grant created the record through a connector operation."""
+	from raqamflow_connector import operations
+
+	grant = access.grant_id(row)
+	return any(
+		r.scope_key == operations.scope_key(grant, r.operation_id)
+		for r in frappe.get_all(
+			operations.RECEIPT,
+			filters={"result_doctype": doctype, "result_name": name},
+			fields=["operation_id", "scope_key"],
+		)
+	)
+
+
+def payment_entry_refund(company, payload, row):
+	"""Pay a customer back against a credit note this grant created, never above what is still owed to them."""
+	from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+
+	check_keys(
+		payload,
+		{
+			"credit_note",
+			"paid_from",
+			"paid_amount",
+			"posting_date",
+			"mode_of_payment",
+			"reference_no",
+			"reference_date",
+			"remarks",
+			"submit",
+		},
+		"payload",
+	)
+	credit = source_doc("Sales Invoice", payload.get("credit_note"), company)
+	if not credit.is_return or not credit.return_against:
+		refuse("not_a_credit_note", 422)
+	if not created_through(row, "Sales Invoice", credit.name):
+		refuse("not_created_by_raqamflow", 403)
+	access.require_shared(row, "Customer", [credit.customer])
+	amount = positive(payload.get("paid_amount"), "paid_amount")
+	owed = {
+		name: flt(frappe.db.get_value("Sales Invoice", name, "outstanding_amount", for_update=True))
+		for name in sorted({credit.name, credit.return_against})
+	}
+	target = next(
+		(n for n in (credit.name, credit.return_against) if owed.get(n, 0) < -TOTAL_TOLERANCE), None
+	)
+	if not target:
+		refuse("nothing_to_refund", 422)
+	if amount - abs(owed[target]) > TOTAL_TOLERANCE:
+		refuse("over_refund", 422, refundable=abs(owed[target]), requested=amount)
+	bank = payload.get("paid_from")
+	account = (
+		frappe.db.get_value(
+			"Account", bank, ["company", "account_type", "is_group", "account_currency"], as_dict=True
+		)
+		if isinstance(bank, str)
+		else None
+	)
+	if (
+		not account
+		or account.company != company
+		or account.is_group
+		or account.account_type not in ("Bank", "Cash")
+	):
+		refuse("invalid_payment_account", 422)
+	if account.account_currency != frappe.get_cached_value("Company", company, "default_currency"):
+		refuse("multi_currency_unsupported", 422)
+	pe = get_payment_entry("Sales Invoice", target, party_type="Customer", payment_type="Pay")
+	pe.paid_from = bank
+	pe.paid_from_account_currency = account.account_currency
+	pe.paid_amount = amount
+	pe.received_amount = amount
+	for ref in pe.references:
+		ref.allocated_amount = -amount if flt(ref.allocated_amount) < 0 else amount
+	for key in ("posting_date", "mode_of_payment", "reference_no", "remarks"):
+		if payload.get(key):
+			pe.set(key, payload[key])
+	pe.reference_no = pe.reference_no or credit.name
+	pe.reference_date = payload.get("reference_date") or payload.get("posting_date") or getdate()
+	pe.set_amounts()
+	pe.insert()
+	submit(pe, payload.get("submit", True))
+	return pe
 
 
 def allocations(payload, party_type, party, company):
@@ -1045,6 +1271,8 @@ HANDLERS = {
 	"delivery_note.return": delivery_note_return,
 	"payment_entry.receive": payment_entry_receive,
 	"payment_entry.pay": payment_entry_pay,
+	"payment_entry.refund": payment_entry_refund,
+	"item_price.set": item_price_set,
 	"document.cancel": document_cancel,
 	"purchase_order.create": purchase_order_create,
 	"purchase_receipt.create": purchase_receipt_create,
@@ -1054,6 +1282,7 @@ HANDLERS = {
 }
 
 SUMMARY_FIELDS = {
+	"Item Price": ["item_code", "price_list", "price_list_rate", "currency", "uom"],
 	"Sales Order": ["status", "grand_total", "per_delivered", "per_billed"],
 	"Delivery Note": ["status", "grand_total", "per_billed", "is_return", "return_against"],
 	"Sales Invoice": [
@@ -1089,7 +1318,14 @@ LINE_LINKS = {
 
 
 def summary(doctype, name) -> dict:
-	fields = ["name", "docstatus", "company", "modified", *SUMMARY_FIELDS.get(doctype, [])]
+	meta = frappe.get_meta(doctype)
+	fields = [
+		"name",
+		"docstatus",
+		"modified",
+		*(["company"] if meta.has_field("company") else []),
+		*SUMMARY_FIELDS.get(doctype, []),
+	]
 	row = frappe.db.get_value(doctype, name, fields, as_dict=True)
 	if not row:
 		return {"doctype": doctype, "name": name, "exists": False}

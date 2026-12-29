@@ -151,6 +151,20 @@ after_migrate = "raqamflow_connector.setup.after_migrate"
 # -----------
 # Permissions evaluated in scripted ways
 
+permission_query_conditions = {
+	doctype: "raqamflow_connector.guard.scope_condition_" + key
+	for key, doctype in (
+		("item", "Item"),
+		("customer", "Customer"),
+		("supplier", "Supplier"),
+		("item_price", "Item Price"),
+	)
+}
+has_permission = {
+	doctype: "raqamflow_connector.guard.scope_permission"
+	for doctype in ("Item", "Customer", "Supplier", "Item Price")
+}
+
 # permission_query_conditions = {
 # 	"Event": "frappe.desk.doctype.event.event.get_permission_query_conditions",
 # }
@@ -250,6 +264,7 @@ scheduler_events = {
 # Request Events
 # ----------------
 before_request = ["raqamflow_connector.guard.request_boundary"]
+auth_hooks = ["raqamflow_connector.guard.request_boundary"]
 # after_request = ["raqamflow_connector.utils.after_request"]
 
 # Job Events

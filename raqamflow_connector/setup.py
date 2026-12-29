@@ -33,6 +33,8 @@ READ_BY_FLAG = {
 		"Cost Center",
 		"Sales Invoice",
 		"Purchase Invoice",
+		"Payment Entry",
+		"GL Entry",
 		"Sales Taxes and Charges Template",
 		"Purchase Taxes and Charges Template",
 	),

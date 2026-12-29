@@ -45,6 +45,12 @@ WRITE_OPERATIONS = {
 		"doctype": "Delivery Note",
 		"ptypes": ("create", "submit"),
 	},
+	"payment_entry.refund": {
+		"flag": "allow_returns",
+		"doctype": "Payment Entry",
+		"ptypes": ("create", "submit"),
+	},
+	"item_price.set": {"flag": "allow_price_write", "doctype": "Item Price", "ptypes": ("create", "write")},
 	"document.cancel": {"flag": "allow_cancellations", "doctype": None, "ptypes": ("cancel",)},
 	"purchase_order.create": {
 		"flag": "allow_purchasing",
