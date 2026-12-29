@@ -108,8 +108,8 @@ def document_status(doctype=None, name=None, company=None):
 @frappe.whitelist(methods=["GET", "POST"])
 @rate_limit(limit=READ_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
-def changes(doctype=None, company=None, after_modified=None, after_name=None, limit=None):
-	return reads.changes(doctype, company, after_modified, after_name, limit)
+def changes(doctype=None, company=None, after_modified=None, after_name=None, limit=None, mode=None):
+	return reads.changes(doctype, company, after_modified, after_name, limit, mode)
 
 
 @frappe.whitelist(methods=["GET", "POST"])

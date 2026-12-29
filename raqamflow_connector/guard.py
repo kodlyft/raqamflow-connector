@@ -6,6 +6,7 @@ import frappe
 from raqamflow_connector import access
 
 ALLOWED_LOGS = ("Activity Log", "Access Log", "Error Log", "Route History", "Version")
+SIGN_IN_RECORDS = ("OAuth Authorization Code", "OAuth Bearer Token")
 
 
 def integration_user(user: str) -> bool:
@@ -20,7 +21,12 @@ def outside_operation() -> bool:
 
 
 def refuse_direct_write(doc, method=None, *args, **kwargs):
-	if doc.doctype in ALLOWED_LOGS or frappe.flags.in_install or frappe.flags.in_migrate:
+	if (
+		doc.doctype in ALLOWED_LOGS
+		or doc.doctype in SIGN_IN_RECORDS
+		or frappe.flags.in_install
+		or frappe.flags.in_migrate
+	):
 		return
 	if not outside_operation() or not integration_user(frappe.session.user):
 		return
@@ -60,14 +66,32 @@ def loads(value):
 		return False
 
 
+PROBE_KEYS = {
+	"fields",
+	"limit_page_length",
+	"limit",
+	"page_length",
+	"limit_start",
+	"start",
+	"order_by",
+	"filters",
+}
+
+
 def probe_list(doctype: str, args: dict) -> bool:
 	"""A connection check's one-row, name-only list: proves read access without returning records."""
 	if doctype in INSPECTION_DOCTYPES:
 		return True
 	if doctype not in PROBE_DOCTYPES:
 		return False
+	if set(args) - PROBE_KEYS:
+		return False
 	fields = loads(args.get("fields"))
 	if fields not in (None, ["name"]):
+		return False
+	if str(args.get("limit_start", args.get("start")) or "0").strip() != "0":
+		return False
+	if str(args.get("order_by") or "name asc").strip().lower() != "name asc":
 		return False
 	limit = args.get("limit_page_length", args.get("limit", args.get("page_length")))
 	return str(limit or "").strip() in ("1",)

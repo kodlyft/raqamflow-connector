@@ -215,6 +215,7 @@ doc_events = {
 		)
 	},
 	**{doctype: master_events for doctype in ("Item", "Customer", "Supplier", "Warehouse", "Item Price")},
+	"OAuth Client": {"validate": "raqamflow_connector.setup.allow_integration_sign_in"},
 }
 
 # Scheduled Tasks

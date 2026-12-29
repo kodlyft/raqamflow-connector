@@ -9,7 +9,7 @@ import dns.resolver
 import frappe
 from frappe.utils import add_days, nowdate
 
-from raqamflow_connector import access, egress, guard, reads
+from raqamflow_connector import access, egress, guard, reads, setup
 from raqamflow_connector.tests import fixtures as f
 from raqamflow_connector.tests import test_connector as base
 
@@ -62,6 +62,68 @@ class TestBoundaries(base.TestConnector):
 		settings.save(ignore_permissions=True)
 		access.clear_cache()
 		frappe.set_user(f.USER)
+
+	def test_integration_user_can_complete_an_oauth_sign_in_but_write_nothing_else(self):
+		for doctype in guard.SIGN_IN_RECORDS:
+			guard.refuse_direct_write(frappe._dict(doctype=doctype))
+		with self.assertRaises(frappe.PermissionError):
+			guard.refuse_direct_write(frappe._dict(doctype="Item"))
+
+	def test_raqamflow_oauth_client_admits_integration_users_and_system_users(self):
+		frappe.set_user("Administrator")
+		client = frappe.get_doc(
+			{
+				"doctype": "OAuth Client",
+				"app_name": setup.RAQAMFLOW_CLIENT,
+				"scopes": "all openid",
+				"redirect_uris": "https://rf.example.test/callback",
+				"default_redirect_uri": "https://rf.example.test/callback",
+				"grant_type": "Authorization Code",
+				"response_type": "Code",
+			}
+		).insert(ignore_permissions=True)
+		other = frappe.get_doc(
+			{
+				"doctype": "OAuth Client",
+				"app_name": "Another app",
+				"scopes": "all",
+				"redirect_uris": "https://other.example.test/callback",
+				"default_redirect_uri": "https://other.example.test/callback",
+				"grant_type": "Authorization Code",
+				"response_type": "Code",
+			}
+		).insert(ignore_permissions=True)
+		try:
+			roles = {r.role for r in client.allowed_roles}
+			self.assertIn(setup.ROLE, roles)
+			self.assertGreater(len(roles), 1)
+			self.assertTrue(client.user_has_allowed_role(f.USER))
+			self.assertNotIn(setup.ROLE, {r.role for r in other.allowed_roles})
+			self.assertFalse(other.user_has_allowed_role(f.USER))
+		finally:
+			frappe.delete_doc("OAuth Client", client.name, ignore_permissions=True, force=True)
+			frappe.delete_doc("OAuth Client", other.name, ignore_permissions=True, force=True)
+			frappe.set_user(f.USER)
+
+	def test_discovery_probe_accepts_only_the_connection_check_shape(self):
+		probe = {"fields": '["name"]', "limit_page_length": 1}
+		self.assertTrue(guard.allowed_request("/api/resource/Item", "GET", probe))
+		self.assertTrue(
+			guard.allowed_request(
+				"/api/resource/Item",
+				"GET",
+				{**probe, "limit_start": 0, "order_by": "name asc", "filters": "[]"},
+			)
+		)
+		for extra in (
+			{"limit_start": 1},
+			{"order_by": "modified desc"},
+			{"or_filters": "[]"},
+			{"group_by": "item_group"},
+			{"limit_page_length": 2},
+			{"fields": '["name","item_group"]'},
+		):
+			self.assertFalse(guard.allowed_request("/api/resource/Item", "GET", {**probe, **extra}), extra)
 
 	def test_integration_user_reaches_only_the_connector_and_read_endpoints(self):
 		self.assertTrue(guard.allowed_request("/api/method/raqamflow_connector.api.v1.execute", "POST"))

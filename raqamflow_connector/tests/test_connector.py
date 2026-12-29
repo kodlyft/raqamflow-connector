@@ -527,6 +527,34 @@ class TestConnector(IntegrationTestCase):
 			cursor = page["next"]
 		self.assertEqual(sorted(seen), sorted(names))
 
+	def test_bin_snapshot_pages_by_name_and_covers_every_bin_of_the_company(self):
+		frappe.set_user("Administrator")
+		expected = set(
+			frappe.get_all(
+				"Bin",
+				filters={
+					"warehouse": [
+						"in",
+						frappe.get_all("Warehouse", filters={"company": f.COMPANY}, pluck="name"),
+					]
+				},
+				pluck="name",
+			)
+		)
+		frappe.set_user(f.USER)
+		seen, after = [], None
+		for _ in range(500):
+			page = reads.changes("Bin", f.COMPANY, after_name=after, limit=2, mode="snapshot")
+			self.assertTrue(page["read_at"])
+			seen += [r["name"] for r in page["rows"]]
+			if not page["more"]:
+				break
+			after = page["next"]["after_name"]
+		self.assertEqual(seen, sorted(seen))
+		self.assertEqual(set(seen), expected)
+		with self.assertRaises(access.Refusal):
+			reads.changes("Bin", f.COMPANY, mode="everything")
+
 	def test_purchase_receipt_then_invoice_moves_stock_once(self):
 		po = self.run_op(
 			"purchase_order.create",

@@ -498,11 +498,34 @@ def pos_refund(doc, source, mode=None):
 			pluck="mode_of_payment",
 		)
 	)
-	mode = mode or next((p.mode_of_payment for p in source.payments if flt(p.amount)), None)
-	if not mode or mode not in allowed:
+	tenders = {}
+	for p in source.payments:
+		if flt(p.amount):
+			tenders[p.mode_of_payment] = tenders.get(p.mode_of_payment, 0) + flt(p.amount)
+	if not mode:
+		if len(tenders) != 1:
+			refuse("refund_mode_required", 422)
+		mode = next(iter(tenders))
+	if mode not in allowed:
 		refuse("mode_of_payment_not_in_profile", 422)
+	if mode not in tenders:
+		refuse("refund_mode_not_on_sale", 422)
 	doc.calculate_taxes_and_totals()
 	amount = flt(doc.rounded_total or doc.grand_total)
+	frappe.db.sql("select name from `tabSales Invoice` where name=%s for update", source.name)
+	paid_back = abs(
+		flt(
+			frappe.db.sql(
+				"""select sum(p.amount) from `tabSales Invoice Payment` p
+				join `tabSales Invoice` s on s.name = p.parent
+				where s.return_against=%s and s.docstatus=1 and p.mode_of_payment=%s
+				lock in share mode""",
+				(source.name, mode),
+			)[0][0]
+		)
+	)
+	if abs(amount) > tenders[mode] - paid_back + TOTAL_TOLERANCE:
+		refuse("refund_exceeds_tender", 422, mode=mode, available=max(tenders[mode] - paid_back, 0))
 	doc.set("payments", [])
 	doc.append(
 		"payments",
@@ -550,14 +573,15 @@ def item_price_set(company, payload, row):
 	rate = flt(payload.get("price_list_rate"))
 	if rate < 0:
 		refuse("invalid_rate", 422)
+	frappe.db.sql("select name from `tabItem` where name=%s for update", item)
 	today = getdate()
-	found = [
+	valid = [
 		r
-		for r in frappe.get_all(
-			"Item Price",
-			filters={"item_code": item, "price_list": price_list.name},
-			fields=["name", "price_list_rate", "uom", "customer", "supplier", "valid_from", "valid_upto"],
-			for_update=True,
+		for r in frappe.db.sql(
+			"""select name, price_list_rate, uom, customer, supplier, valid_from, valid_upto
+			from `tabItem Price` where item_code=%s and price_list=%s for update""",
+			(item, price_list.name),
+			as_dict=True,
 		)
 		if (r.uom or uom) == uom
 		and not r.customer
@@ -565,6 +589,8 @@ def item_price_set(company, payload, row):
 		and (not r.valid_from or getdate(r.valid_from) <= today)
 		and (not r.valid_upto or getdate(r.valid_upto) >= today)
 	]
+	newest = max((getdate(r.valid_from or "1900-01-01") for r in valid), default=None)
+	found = [r for r in valid if getdate(r.valid_from or "1900-01-01") == newest]
 	if len(found) > 1:
 		refuse("ambiguous_price", 409, prices=[r.name for r in found][:5])
 	previous = payload.get("previous_rate")

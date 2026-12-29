@@ -144,17 +144,24 @@ FEEDS = {
 }
 
 
-def changes(doctype, company, after_modified=None, after_name=None, limit=MAX_PAGE) -> dict:
+def changes(doctype, company, after_modified=None, after_name=None, limit=MAX_PAGE, mode=None) -> dict:
 	feed = FEEDS.get(doctype)
 	if not feed:
 		raise access.Refusal("unsupported_feed", 400)
+	if mode not in (None, "", "snapshot"):
+		raise access.Refusal("unsupported_mode", 400)
+	snapshot = mode == "snapshot"
+	read_at = str(frappe.utils.now_datetime())
 	grant = access.company_row(company, feed["flag"])
 	limit = max(1, min(cint(limit) or MAX_PAGE, MAX_PAGE))
 	filters = list(access.shared_filter(grant, doctype))
 	if doctype in access.BY_ITEM:
 		access.shared_groups(grant, "Item")
 	or_filters = None
-	if after_modified:
+	if snapshot:
+		if after_name:
+			filters.append(["name", ">", str(after_name)])
+	elif after_modified:
 		try:
 			mark = get_datetime(after_modified)
 		except Exception:
@@ -166,7 +173,7 @@ def changes(doctype, company, after_modified=None, after_name=None, limit=MAX_PA
 	elif feed["company"] == "warehouse":
 		warehouses = frappe.get_all("Warehouse", filters={"company": company}, pluck="name")
 		if not warehouses:
-			return {"ok": True, "rows": [], "next": None, "more": False}
+			return {"ok": True, "rows": [], "next": None, "more": False, "read_at": read_at}
 		filters.append(["warehouse", "in", warehouses])
 	fields = ["name", "modified", *feed["fields"]]
 	if feed.get("child_of"):
@@ -186,19 +193,24 @@ def changes(doctype, company, after_modified=None, after_name=None, limit=MAX_PA
 			filters=filters,
 			or_filters=or_filters,
 			fields=fields,
-			order_by="modified asc, name asc",
+			order_by="name asc" if snapshot else "modified asc, name asc",
 			limit=limit + 1,
 		)
 	more = len(rows) > limit
 	rows = rows[:limit]
-	cursor = {"after_modified": str(rows[-1]["modified"]), "after_name": rows[-1]["name"]} if rows else None
+	if snapshot:
+		cursor = {"after_name": rows[-1]["name"]} if rows else None
+	else:
+		cursor = (
+			{"after_modified": str(rows[-1]["modified"]), "after_name": rows[-1]["name"]} if rows else None
+		)
 	rows = access.visible_rows(grant, doctype, rows)
 	for row in rows:
 		row["modified"] = str(row["modified"])
 		for key, value in list(row.items()):
 			if hasattr(value, "isoformat"):
 				row[key] = str(value)
-	return {"ok": True, "rows": rows, "next": cursor, "more": more}
+	return {"ok": True, "rows": rows, "next": cursor, "more": more, "read_at": read_at}
 
 
 def outstanding(company, party_type, party=None, limit=200) -> dict:
@@ -259,6 +271,7 @@ LABEL_FIELDS = {
 	"Item Price": "item_code",
 }
 SEARCH_FILTERS = {
+	"item_code",
 	"disabled",
 	"is_group",
 	"root_type",

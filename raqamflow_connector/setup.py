@@ -71,6 +71,17 @@ def ensure_instance_id():
 		frappe.db.set_single_value(access.SETTINGS, "instance_id", str(uuid.uuid4()))
 
 
+RAQAMFLOW_CLIENT = "RaqamFlow"
+
+
+def allow_integration_sign_in(doc, method=None):
+	"""RaqamFlow's OAuth client also admits the integration role, whose users are not System Users."""
+	if doc.app_name != RAQAMFLOW_CLIENT or not frappe.db.exists("Role", ROLE):
+		return
+	if not any(row.role == ROLE for row in doc.allowed_roles):
+		doc.append("allowed_roles", {"role": ROLE})
+
+
 def grant(doctype, ptypes):
 	add_permission(doctype, ROLE, 0)
 	for ptype in ptypes:
@@ -97,11 +108,13 @@ def apply_recommended_permissions(integration_user: str) -> dict:
 			if not spec["doctype"] or not row.get(spec["flag"]):
 				continue
 			plan.setdefault(spec["doctype"], set()).update({"read", "write", *spec["ptypes"]})
-			if row.get("allow_cancellations"):
+			if row.get("allow_cancellations") and frappe.get_meta(spec["doctype"]).is_submittable:
 				plan[spec["doctype"]].add("cancel")
 	for doctype, ptypes in sorted(plan.items()):
 		if frappe.db.exists("DocType", doctype):
 			grant(doctype, sorted(ptypes))
+			if not frappe.get_meta(doctype).is_submittable:
+				update_permission_property(doctype, ROLE, 0, "cancel", 0)
 	user = frappe.get_doc("User", integration_user)
 	if ROLE not in [r.role for r in user.roles]:
 		user.append("roles", {"role": ROLE})
