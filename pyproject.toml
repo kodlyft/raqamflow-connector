@@ -6,7 +6,7 @@ authors = [
 description = "Companion app that lets RaqamFlow post orders, deliveries, invoices, payments and stock to your ERPNext site, idempotently and with per-company access you control"
 requires-python = ">=3.14"
 readme = "README.md"
-license-files = ["license.txt"]
+license-files = ["LICENSE"]
 dynamic = ["version"]
 dependencies = [
     # "frappe~=16.0.0" # Installed and managed by bench.

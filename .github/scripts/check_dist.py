@@ -192,11 +192,11 @@ def check(dist: Path, tag: str | None, rebuild: bool = True) -> list[str]:
 	else:
 		print(f"API contract versions: {', '.join(contracts)}")
 
-	wheel_license = [p for p in wheel_files if p.lower().endswith(".dist-info/licenses/license.txt")]
+	wheel_license = [p for p in wheel_files if p.endswith(".dist-info/licenses/LICENSE")]
 	if not wheel_license or LICENSE_HEADER.encode() not in wheel_files[wheel_license[0]]:
-		fail(errors, "wheel is missing the MIT license.txt")
-	if LICENSE_HEADER.encode() not in sdist_files.get(f"{sdist_root}/license.txt", b""):
-		fail(errors, "sdist is missing the MIT license.txt")
+		fail(errors, "wheel is missing the MIT LICENSE")
+	if LICENSE_HEADER.encode() not in sdist_files.get(f"{sdist_root}/LICENSE", b""):
+		fail(errors, "sdist is missing the MIT LICENSE")
 
 	for required in REQUIRED_IN_PACKAGE:
 		if required not in wheel_files:
