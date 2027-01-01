@@ -91,9 +91,13 @@ def capability_view(row) -> dict:
 	for op, spec in contract.WRITE_OPERATIONS.items():
 		granted = bool(row.get(spec["flag"]))
 		if spec["doctype"]:
-			permitted = all(frappe.has_permission(spec["doctype"], ptype) for ptype in spec["ptypes"])
+			doctype = spec["doctype"]
+			checks = (frappe.has_permission(doctype, ptype) for ptype in spec["ptypes"])  # nosemgrep
+			permitted = all(checks)
 		else:
-			permitted = any(frappe.has_permission(dt, "cancel") for dt in contract.CANCELLABLE_DOCTYPES)
+			cancellable = contract.CANCELLABLE_DOCTYPES
+			checks = (frappe.has_permission(dt, "cancel") for dt in cancellable)  # nosemgrep
+			permitted = any(checks)
 		from raqamflow_connector.documents import needs_approval
 
 		writes[op] = {

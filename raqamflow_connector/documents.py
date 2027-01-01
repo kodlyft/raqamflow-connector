@@ -240,7 +240,7 @@ def pick_lines(target, source, link_field, lines, negative=False):
 		row.qty = -wanted["qty"] if negative else wanted["qty"]
 		kept.append(row)
 	if lines:
-		refuse("line_not_available", 422, lines=sorted(map(str, lines)))
+		refuse("line_not_available", 422, lines=sorted(str(line) for line in lines))
 	target.set("items", kept)
 	for idx, row in enumerate(target.items, 1):
 		row.idx = idx

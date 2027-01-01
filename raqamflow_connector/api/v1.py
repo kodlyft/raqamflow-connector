@@ -78,13 +78,13 @@ def health():
 @rate_limit(limit=WRITE_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
 def execute(
-	operation_id=None,
-	operation_type=None,
-	company=None,
-	payload=None,
-	correlation_id=None,
-	instance_id=None,
-	grant_id=None,
+	operation_id: str | None = None,
+	operation_type: str | None = None,
+	company: str | None = None,
+	payload: dict | str | None = None,
+	correlation_id: str | None = None,
+	instance_id: str | None = None,
+	grant_id: str | None = None,
 ):
 	return operations.run(
 		operation_id, operation_type, company, parse(payload), correlation_id, instance_id, grant_id
@@ -94,68 +94,92 @@ def execute(
 @frappe.whitelist(methods=["GET", "POST"])
 @rate_limit(limit=READ_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
-def operation_status(operation_id=None, company=None, instance_id=None, grant_id=None):
+def operation_status(
+	operation_id: str | None = None,
+	company: str | None = None,
+	instance_id: str | None = None,
+	grant_id: str | None = None,
+):
 	return operations.status(operation_id, company, instance_id, grant_id)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
 @rate_limit(limit=READ_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
-def document_status(doctype=None, name=None, company=None):
+def document_status(doctype: str | None = None, name: str | None = None, company: str | None = None):
 	return reads.document_status(doctype, name, company)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
 @rate_limit(limit=READ_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
-def changes(doctype=None, company=None, after_modified=None, after_name=None, limit=None, mode=None):
+def changes(
+	doctype: str | None = None,
+	company: str | None = None,
+	after_modified: str | None = None,
+	after_name: str | None = None,
+	limit: int | str | None = None,
+	mode: str | None = None,
+):
 	return reads.changes(doctype, company, after_modified, after_name, limit, mode)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
 @rate_limit(limit=READ_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
-def outstanding(company=None, party_type=None, party=None, limit=None):
+def outstanding(
+	company: str | None = None,
+	party_type: str | None = None,
+	party: str | None = None,
+	limit: int | str | None = None,
+):
 	return reads.outstanding(company, party_type, party, limit)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
 @rate_limit(limit=READ_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
-def pull_events(company=None, limit=None):
+def pull_events(company: str | None = None, limit: int | str | None = None):
 	return events.pull(company, limit)
 
 
 @frappe.whitelist(methods=["POST"])
 @rate_limit(limit=WRITE_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
-def ack_events(company=None, event_ids=None):
+def ack_events(company: str | None = None, event_ids: list | str | None = None):
 	return events.ack(company, parse(event_ids) if event_ids is not None else [])
 
 
 @frappe.whitelist(methods=["POST"])
 @rate_limit(limit=10, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
-def register_notify(company=None, url=None):
+def register_notify(company: str | None = None, url: str | None = None):
 	return events.register_notify(company, url)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
 @rate_limit(limit=READ_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
-def search(doctype=None, company=None, text=None, start=None, limit=None, filters=None):
+def search(
+	doctype: str | None = None,
+	company: str | None = None,
+	text: str | None = None,
+	start: int | str | None = None,
+	limit: int | str | None = None,
+	filters: dict | str | None = None,
+):
 	return reads.search(doctype, company, text, start, limit, parse(filters) if filters else None)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
 @rate_limit(limit=READ_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
-def lookup(doctype=None, company=None, names=None):
+def lookup(doctype: str | None = None, company: str | None = None, names: list | str | None = None):
 	return reads.lookup(doctype, company, parse(names) if names is not None else None)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
 @rate_limit(limit=READ_LIMIT, seconds=WINDOW, user_based=True, ip_based=False)
 @guarded
-def report(company=None, name=None, filters=None):
+def report(company: str | None = None, name: str | None = None, filters: dict | str | None = None):
 	return reads.report(company, name, parse(filters))

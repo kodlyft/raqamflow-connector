@@ -3,7 +3,7 @@ name = "raqamflow_connector"
 authors = [
     { name = "Kodlyft", email = "hello@kodlyft.com"}
 ]
-description = "A connector of raqamflow and erpnext"
+description = "Companion app that lets RaqamFlow post orders, deliveries, invoices, payments and stock to your ERPNext site, idempotently and with per-company access you control"
 requires-python = ">=3.14"
 readme = "README.md"
 license-files = ["license.txt"]
@@ -16,6 +16,10 @@ dependencies = [
 [build-system]
 requires = ["flit_core >=3.4,<4"]
 build-backend = "flit_core.buildapi"
+
+[tool.bench.frappe-dependencies]
+frappe = ">=16.60.0,<17.0.0"
+erpnext = ">=16.60.0,<17.0.0"
 
 # These dependencies are only installed when developer mode is enabled
 [tool.bench.dev-dependencies]

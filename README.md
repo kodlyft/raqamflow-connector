@@ -26,14 +26,14 @@ The integration user can call only the connector's own API and a short list of r
 
 ### Approval workflows
 
-If a document type has an active Workflow on your site (for example a Purchase Order approval process), the connector saves the document as a draft and never submits it for you. RaqamFlow shows it as waiting for approval, and the next step (such as a receipt against that order) waits until someone approves it in ERPNext.
+If a document type has an active Workflow on your site (for example a Purchase Order approval process), the connector saves the document as a draft and never submits it for you, and the integration user cannot approve it. RaqamFlow shows it as waiting for approval, and the next step (such as a receipt against that order) waits until someone approves it in ERPNext. To reject it, delete the draft: RaqamFlow marks it rejected and never sends the steps that depended on it.
 
 ### Pause, resume and remove
 
 - **Pause one company:** tick **Paused** on its access row. Writes are refused with `paused`; RaqamFlow keeps its queue and resumes when you untick it.
 - **Stop everything:** untick **Enabled**. Every call is refused and no events are recorded.
 - **Revoke access:** remove the access row, or disable the integration user, or delete its API key / OAuth token.
-- **Uninstall:** `bench --site <your site> uninstall-app raqamflow_connector`. This removes only the connector's own tables (operation receipts, settlement claims and the event outbox). Your invoices, orders, payments and stock entries stay exactly as they are. The role **RaqamFlow Integration** and its permissions remain; delete them in Role Permission Manager if you no longer need them.
+- **Uninstall:** pause sync in RaqamFlow and let it finish first, then `bench --site <your site> uninstall-app raqamflow_connector`. This removes only the connector's own tables (operation receipts, settlement claims and the event outbox). Your invoices, orders, payments and stock entries stay exactly as they are. The role **RaqamFlow Integration** and its permissions remain; delete them in Role Permission Manager if you no longer need them. If you install it again later, RaqamFlow sees a new connector and holds every open operation for review instead of sending it again, because the receipts that proved what was already posted are gone.
 
 ### Upgrade
 
@@ -62,6 +62,17 @@ Releases come from `.github/workflows/release.yml`, the same flow as RaqamFlow:
 4. It tags the built commit `v<version>` and publishes a GitHub Release with the artifacts and `SHA256SUMS`. If the tag already exists on another commit, nothing is published until the version is bumped.
 
 Check a build locally: `bash .github/scripts/build_dist.sh dist && python .github/scripts/check_dist.py dist --tag v<version>` (needs `pip install build==1.6.1`).
+
+### Contributing
+
+This app uses `pre-commit` for formatting and linting. Install [pre-commit](https://pre-commit.com/#installation) and enable it:
+
+```bash
+cd apps/raqamflow_connector
+pre-commit install
+```
+
+Pull requests run the server tests on Frappe and ERPNext version 16 (`.github/workflows/ci.yml`), and the [Frappe Semgrep rules](https://github.com/frappe/semgrep-rules), `python.lang.correctness` and `pip-audit` (`.github/workflows/linter.yml`).
 
 #### License
 

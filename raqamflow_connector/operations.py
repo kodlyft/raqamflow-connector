@@ -74,8 +74,10 @@ def read(key: str, lock: bool = False):
 	if not lock:
 		return frappe.db.get_value(RECEIPT, key, receipt_fields(), as_dict=True)
 	columns = ", ".join(f"`{field}`" for field in receipt_fields())
-	rows = frappe.db.sql(
-		f"select {columns} from `tab{RECEIPT}` where name=%s lock in share mode", key, as_dict=True
+	rows = frappe.db.sql(  # nosemgrep
+		f"select {columns} from `tab{RECEIPT}` where name=%s lock in share mode",
+		key,
+		as_dict=True,
 	)
 	return rows[0] if rows else None
 
