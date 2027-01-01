@@ -74,6 +74,8 @@ pre-commit install
 
 Pull requests run the server tests on Frappe and ERPNext version 16 (`.github/workflows/ci.yml`), and the [Frappe Semgrep rules](https://github.com/frappe/semgrep-rules), `python.lang.correctness` and `pip-audit` (`.github/workflows/linter.yml`).
 
+Read the [contributing guide](.github/CONTRIBUTING.md) before opening an issue or pull request, and follow the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately as described in [SECURITY.md](SECURITY.md).
+
 #### License
 
 MIT
