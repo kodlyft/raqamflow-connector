@@ -94,7 +94,7 @@ jobs:
           bench new-site --db-root-password root --admin-password admin test_site
           bench --site test_site install-app erpnext
           bench --site test_site install-app raqamflow_connector
-          bench --site test_site execute frappe.desk.page.setup_wizard.setup_wizard.setup_complete --args '[{"language":"English","country":"Pakistan","timezone":"Asia/Karachi","currency":"PKR","full_name":"CI Admin","email":"admin@example.com","company_name":"CI Company","company_abbr":"CIC","chart_of_accounts":"Standard","fy_start_date":"2026-07-01","fy_end_date":"2027-06-30","setup_demo":0}]'
+          bench --site test_site execute frappe.desk.page.setup_wizard.setup_wizard.setup_complete --args '[{"language":"English","country":"Pakistan","timezone":"Asia/Karachi","currency":"PKR","full_name":"CI Admin","email":"ci-admin@example.com","company_name":"CI Company","company_abbr":"CIC","chart_of_accounts":"Standard","fy_start_date":"2026-07-01","fy_end_date":"2027-06-30","setup_demo":0}]'
           bench --site test_site execute frappe.db.set_single_value --args '["Stock Settings","enable_serial_and_batch_no_for_item",1]'
           bench build
         env:
