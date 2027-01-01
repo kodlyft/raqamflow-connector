@@ -417,6 +417,25 @@ class TestConnector(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		f.setup_access()
 
+	def test_a_draft_rejected_by_deletion_is_reported_gone_and_never_recreated(self):
+		operation_id = op_id("draft")
+		payload = self.invoice_payload(submit=0)
+		made = self.run_op("sales_invoice.create", payload, operation_id)
+		name = made["document"]["name"]
+		self.assertEqual(frappe.db.get_value("Sales Invoice", name, "docstatus"), 0)
+		frappe.set_user("Administrator")
+		frappe.delete_doc("Sales Invoice", name)
+		before = frappe.db.count("Sales Invoice", {"customer": self.customer})
+		frappe.set_user(f.USER)
+		found = operations.status(operation_id, f.COMPANY)
+		self.assertFalse(found["document"]["exists"])
+		again = self.run_op("sales_invoice.create", payload, operation_id)
+		self.assertTrue(again["replayed"])
+		self.assertFalse(again["document"]["exists"])
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.count("Sales Invoice", {"customer": self.customer}), before)
+		self.assertTrue(frappe.db.exists("RaqamFlow Operation", {"operation_id": operation_id}))
+
 	def test_direct_native_writes_by_the_integration_user_are_refused(self):
 		doc = frappe.get_doc(
 			{
